@@ -124,8 +124,8 @@
           <span class="inline-block text-xs font-bold bg-emerald-500 text-slate-950 px-2.5 py-0.5 rounded-full">
             管理者用・フォーム作成
           </span>
-          <span id="connectionModeBadge" class="text-[11px] font-mono bg-slate-800 text-slate-300 px-2.5 py-0.5 rounded-full">
-            接続確認中
+          <span id="connectionModeBadge" class="text-[11px] font-mono bg-emerald-900/80 text-emerald-200 border border-emerald-700 px-2.5 py-0.5 rounded-full">
+            GASスプレッドシート連携中
           </span>
         </div>
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight">チーム出欠確認フォーム作成</h1>
@@ -489,7 +489,7 @@
           <div class="border-b-2 border-black pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div>
               <span class="inline-block text-xs font-bold border border-black px-2.5 py-0.5 rounded-full mb-1.5">
-                リアルタイム出欠確認画面
+                出欠確認画面（10秒自動更新）
               </span>
               <h1 id="viewEventTitle" class="text-2xl sm:text-3xl font-bold text-black tracking-tight">
                 大会タイトル
@@ -571,228 +571,95 @@
 
   </div>
 
-  <!-- Firebase SDK (Modular v11.6.1) -->
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import {
-      getFirestore,
-      collection,
-      doc,
-      getDoc,
-      getDocs,
-      addDoc,
-      setDoc,
-      deleteDoc,
-      onSnapshot
-    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
+  <!-- GAS 連携スクリプト -->
+  <script>
     const GRADE_OPTIONS = ["小１以下", "小２", "小３", "小４", "小５", "小６", "中１", "中２", "中３"];
 
-    // Firebase 本番設定
-    const firebaseConfig = {
-      apiKey: "AIzaSyD7OF4-MXHfz82p4ROK8WrU3v04qovP5r0",
-      authDomain: "team-attendance-590e6.firebaseapp.com",
-      projectId: "team-attendance-590e6",
-      storageBucket: "team-attendance-590e6.firebasestorage.app",
-      messagingSenderId: "320447103400",
-      appId: "1:320447103400:web:4c90547b0545b3db025d9d",
-      measurementId: "G-TXFT4EBC9W"
-    };
-
-    let useFirestore = false;
-    let db = null;
-    let auth = null;
-    let currentUser = null;
-    let resolvedAppId = "team-attendance-app";
-
-    try {
-      const parsedConfig = typeof __firebase_config !== "undefined" && __firebase_config
-        ? JSON.parse(__firebase_config)
-        : firebaseConfig;
-      resolvedAppId = typeof __app_id !== "undefined" && __app_id ? __app_id : "team-attendance-app";
-      const app = initializeApp(parsedConfig);
-      auth = getAuth(app);
-      db = getFirestore(app);
-      useFirestore = true;
-    } catch (initErr) {
-      console.error("Firebase初期化エラー:", initErr);
-      useFirestore = false;
-    }
+    // デプロイ済みGAS WebアプリURL
+    const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbyLzIqDe83t5XhL6lOY_0t_t-ZkBZnLc8fA9r_tlBUp3iB-tSfunRPUagZvWBVNiDMC/exec";
 
     // =========================================================================
-    // データアクセス層（Firestore同期 ＋ インメモリフォールバック）
+    // データアクセス層（GAS Webアプリ通信）
     // =========================================================================
-    const inMemoryEventsMap = {};
-    const inMemoryResponsesMap = {};
-
-    function getEventsCollectionRef() {
-      return collection(db, "artifacts", resolvedAppId, "public", "data", "events");
-    }
-
-    function getEventDocRef(eventId) {
-      return doc(db, "artifacts", resolvedAppId, "public", "data", "events", eventId);
-    }
-
-    function getResponsesCollectionRef() {
-      return collection(db, "artifacts", resolvedAppId, "public", "data", "event_responses");
-    }
-
-    function getResponseDocRef(docId) {
-      return doc(db, "artifacts", resolvedAppId, "public", "data", "event_responses", docId);
-    }
-
-    function buildResponseDocId(eventId, grade, playerName) {
-      return `${eventId}__${grade}__${playerName}`;
+    async function gasGet(params) {
+      const url = new URL(GAS_WEBAPP_URL);
+      Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+      const res = await fetch(url.toString(), { method: "GET" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`); const json = await res.json(); if (!json.ok) throw new Error(json.error \vert{}\vert{} "GAS GET Error"); return json.data; }  async function gasPost(payload) { const res = await fetch(GAS_WEBAPP_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) }); if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "GAS POST Error");
+      return json;
     }
 
     async function createEventRecord(data) {
-      if (useFirestore && currentUser) {
-        const ref = await addDoc(getEventsCollectionRef(), data);
-        return ref.id;
-      }
-      const id = "ev_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      inMemoryEventsMap[id] = { id, ...data };
-      window.dispatchEvent(new Event("attendance-memory-updated"));
-      return id;
+      const json = await gasPost({ action: "createEvent", ...data });
+      return json.id;
     }
 
     async function fetchEventById(eventId) {
-      if (useFirestore && currentUser) {
-        const snap = await getDoc(getEventDocRef(eventId));
-        return snap.exists() ? { id: snap.id, ...snap.data() } : null;
-      }
-      return inMemoryEventsMap[eventId] || null;
+      return await gasGet({ action: "getEvent", eventId });
     }
 
     async function upsertResponseRecord(eventId, grade, playerName, status, remark) {
-      const uniqueId = buildResponseDocId(eventId, grade, playerName);
-      const now = Date.now();
-
-      if (useFirestore && currentUser) {
-        const docRef = getResponseDocRef(uniqueId);
-        const existing = await getDoc(docRef);
-        const createdAt = existing.exists() && existing.data().createdAt ? existing.data().createdAt : now;
-
-        await setDoc(docRef, {
-          eventId,
-          grade,
-          playerName,
-          status,
-          remark,
-          createdAt,
-          updatedAt: now
-        });
-      } else {
-        const createdAt = inMemoryResponsesMap[uniqueId]?.createdAt || now;
-        inMemoryResponsesMap[uniqueId] = {
-          id: uniqueId,
-          eventId,
-          grade,
-          playerName,
-          status,
-          remark,
-          createdAt,
-          updatedAt: now
-        };
-        window.dispatchEvent(new Event("attendance-memory-updated"));
-      }
+      await gasPost({
+        action: "upsertResponse",
+        eventId,
+        grade,
+        playerName,
+        status,
+        remark
+      });
     }
 
     async function deleteEventAndResponses(eventId) {
-      if (useFirestore && currentUser) {
-        await deleteDoc(getEventDocRef(eventId));
-        const resSnap = await getDocs(getResponsesCollectionRef());
-        const tasks = [];
-        resSnap.forEach((docSnap) => {
-          if (docSnap.data()?.eventId === eventId) {
-            tasks.push(deleteDoc(getResponseDocRef(docSnap.id)));
-          }
-        });
-        await Promise.all(tasks);
-      } else {
-        delete inMemoryEventsMap[eventId];
-        Object.keys(inMemoryResponsesMap).forEach((k) => {
-          if (inMemoryResponsesMap[k]?.eventId === eventId) {
-            delete inMemoryResponsesMap[k];
-          }
-        });
-        window.dispatchEvent(new Event("attendance-memory-updated"));
-      }
+      await gasPost({ action: "deleteEvent", eventId });
     }
 
     async function deleteSingleResponseRecord(responseDocId) {
-      if (useFirestore && currentUser) {
-        await deleteDoc(getResponseDocRef(responseDocId));
-      } else {
-        delete inMemoryResponsesMap[responseDocId];
-        window.dispatchEvent(new Event("attendance-memory-updated"));
-      }
+      await gasPost({ action: "deleteResponse", responseDocId });
     }
 
     function subscribeAllEvents(callback) {
-      if (useFirestore && currentUser) {
-        return onSnapshot(
-          getEventsCollectionRef(),
-          (snapshot) => {
-            const list = [];
-            snapshot.forEach((docSnap) => list.push({ id: docSnap.id, ...docSnap.data() }));
-            list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-            callback(list);
-          },
-          (err) => {
-            console.error("大会一覧リアルタイム取得エラー:", err);
-            window.showToast("大会一覧の取得中にエラーが発生しました。", "error");
-          }
-        );
-      }
-      const emit = () => {
-        const list = Object.values(inMemoryEventsMap).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        callback(list);
+      let stopped = false;
+      const load = async () => {
+        try {
+          const list = await gasGet({ action: "getEvents" });
+          if (!stopped) callback(list || []);
+        } catch (err) {
+          console.error("大会一覧取得エラー:", err);
+          if (!stopped) window.showToast("大会一覧の取得中にエラーが発生しました。", "error");
+        }
       };
-      emit();
-      window.addEventListener("attendance-memory-updated", emit);
+      load();
+      const timer = setInterval(load, 15000);
       return () => {
-        window.removeEventListener("attendance-memory-updated", emit);
+        stopped = true;
+        clearInterval(timer);
       };
     }
 
     function subscribeEventResponses(eventId, targetGrades, callback) {
-      if (useFirestore && currentUser) {
-        return onSnapshot(
-          getResponsesCollectionRef(),
-          (snapshot) => {
-            const list = [];
-            snapshot.forEach((docSnap) => {
-              const d = docSnap.data();
-              if (d && d.eventId === eventId && targetGrades.includes(d.grade)) {
-                list.push({ id: docSnap.id, ...d });
-              }
-            });
-            list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-            callback(list);
-          },
-          (err) => {
-            console.error("回答リアルタイム取得エラー:", err);
-            window.showToast("回答データの同期中にエラーが発生しました。", "error");
-          }
-        );
-      }
-      const emit = () => {
-        const list = Object.values(inMemoryResponsesMap)
-          .filter((d) => d && d.eventId === eventId && targetGrades.includes(d.grade))
-          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-        callback(list);
+      let stopped = false;
+      const load = async () => {
+        try {
+          const raw = await gasGet({ action: "getResponses", eventId });
+          const filtered = (raw || []).filter((d) => targetGrades.includes(d.grade));
+          if (!stopped) callback(filtered);
+        } catch (err) {
+          console.error("回答データ取得エラー:", err);
+          if (!stopped) window.showToast("回答データの同期中にエラーが発生しました。", "error");
+        }
       };
-      emit();
-      window.addEventListener("attendance-memory-updated", emit);
+      load();
+      const timer = setInterval(load, 10000);
       return () => {
-        window.removeEventListener("attendance-memory-updated", emit);
+        stopped = true;
+        clearInterval(timer);
       };
     }
 
     // =========================================================================
-    // 状態管理・画面切り替え（プレビューでも確実に遷移するメモリ状態管理方式）
+    // 状態管理・画面切り替え
     // =========================================================================
     let activeRoute = { mode: "", id: "" };
     let currentEventData = null;
@@ -816,111 +683,10 @@
       return GRADE_OPTIONS.filter((g) => grades.includes(g));
     }
 
-    // 共有コピー用のURL文字列を生成
     function buildShareUrl(mode, id) {
       const base = window.location.href.split("#")[0].split("?")[0];
       if (!mode || !id) return base;
-      return `${base}#/${encodeURIComponent(mode)}/${encodeURIComponent(id)}`;
-    }
-
-    // 初回アクセス時にURLのハッシュまたはクエリからルートを読み取る
-    function readInitialRouteFromUrl() {
-      const rawHash = window.location.hash.replace(/^#\/?/, "");
-      if (rawHash) {
-        const parts = rawHash.split("/");
-        if (parts.length >= 2 && parts[0] && parts[1]) {
-          const mode = decodeURIComponent(parts[0]);
-          const id = decodeURIComponent(parts[1]);
-          if (mode === "form" || mode === "input") return { mode: "form", id };
-          if (mode === "view" || mode === "admin") return { mode: "view", id };
-        }
-      }
-
-      const params = new URLSearchParams(window.location.search);
-      const qMode = params.get("mode") || "";
-      const qId = params.get("id") || "";
-      if ((qMode === "form" || qMode === "input") && qId) return { mode: "form", id: qId };
-      if ((qMode === "view" || qMode === "admin") && qId) return { mode: "view", id: qId };
-
-      return { mode: "", id: "" };
-    }
-
-    // プレビュー環境でも再読み込みを起こさず即座に画面を切り替える
-    window.navigateToRoute = async function (mode, id) {
-      activeRoute = (mode && id) ? { mode, id } : { mode: "", id: "" };
-
-      // 通常のWebブラウザ（srcdocでない場合）のみURLバーのハッシュも更新
-      if (window.location.protocol !== "about:" && !window.location.href.startsWith("about:")) {
-        try {
-          const nextHash = (mode && id) ? `#/${mode}/${id}` : "";
-          window.history.replaceState(null, "", nextHash || window.location.pathname + window.location.search);
-        } catch (e) {
-          // 制限環境では無視してメモリ内のactiveRouteで表示
-        }
-      }
-
-      await renderActiveRoute();
-    };
-
-    window.showToast = function (msg, type = "info") {
-      const container = document.getElementById("toastContainer");
-      const box = document.getElementById("toastBox");
-      const text = document.getElementById("toastMessage");
-
-      box.className = "rounded-xl px-4 py-3 text-sm font-bold shadow-lg border flex items-center justify-between gap-3 ";
-      if (type === "success") {
-        box.className += "bg-emerald-600 text-white border-emerald-700";
-      } else if (type === "error") {
-        box.className += "bg-rose-600 text-white border-rose-700";
-      } else {
-        box.className += "bg-slate-900 text-white border-slate-800";
-      }
-
-      text.textContent = msg;
-      container.classList.remove("hidden");
-
-      clearTimeout(window.__toastTimer);
-      window.__toastTimer = setTimeout(() => {
-        window.hideToast();
-      }, 4500);
-    };
-
-    window.hideToast = function () {
-      document.getElementById("toastContainer").classList.add("hidden");
-    };
-
-    window.copyFromInput = function (inputId, successMsg) {
-      const el = document.getElementById(inputId);
-      if (!el) return;
-      el.select();
-      el.setSelectionRange(0, 99999);
-      try {
-        document.execCommand("copy");
-        window.showToast(successMsg, "success");
-      } catch (e) {
-        window.showToast("コピーに失敗しました。URLを選択してコピーしてください。", "error");
-      }
-    };
-
-    window.copyDirectText = function (textValue, successMsg) {
-      const temp = document.createElement("textarea");
-      temp.value = textValue;
-      temp.style.position = "fixed";
-      temp.style.opacity = "0";
-      document.body.appendChild(temp);
-      temp.select();
-      try {
-        document.execCommand("copy");
-        window.showToast(successMsg, "success");
-      } catch (e) {
-        window.showToast("コピーに失敗しました。", "error");
-      } finally {
-        document.body.removeChild(temp);
-      }
-    };
-
-    function getAuthStorageKey(eventId) {
-      return `team_attendance_verified_${eventId}`;
+      return `${base}#/${encodeURIComponent(mode)}/${encodeURIComponent(id)}`; }  function readInitialRouteFromUrl() { const rawHash = window.location.hash.replace(/^#\/?/, ""); if (rawHash) { const parts = rawHash.split("/"); if (parts.length >= 2 && parts[0] && parts[1]) { const mode = decodeURIComponent(parts[0]); const id = decodeURIComponent(parts[1]); if (mode === "form" \vert{}\vert{} mode === "input") return { mode: "form", id }; if (mode === "view" \vert{}\vert{} mode === "admin") return { mode: "view", id }; } } const params = new URLSearchParams(window.location.search); const qMode = params.get("mode") \vert{}\vert{} ""; const qId = params.get("id") \vert{}\vert{} ""; if ((qMode === "form" \vert{}\vert{} qMode === "input") && qId) return { mode: "form", id: qId }; if ((qMode === "view" \vert{}\vert{} qMode === "admin") && qId) return { mode: "view", id: qId }; return { mode: "", id: "" }; }  window.navigateToRoute = async function (mode, id) { activeRoute = (mode && id) ? { mode, id } : { mode: "", id: "" }; if (window.location.protocol !== "about:" && !window.location.href.startsWith("about:")) { try { const nextHash = (mode && id) ? `#/${mode}/${id}` : ""; window.history.replaceState(null, "", nextHash \vert{}\vert{} window.location.pathname + window.location.search); } catch (e) {} } await renderActiveRoute(); };  window.showToast = function (msg, type = "info") { const container = document.getElementById("toastContainer"); const box = document.getElementById("toastBox"); const text = document.getElementById("toastMessage");  box.className = "rounded-xl px-4 py-3 text-sm font-bold shadow-lg border flex items-center justify-between gap-3 "; if (type === "success") { box.className += "bg-emerald-600 text-white border-emerald-700"; } else if (type === "error") { box.className += "bg-rose-600 text-white border-rose-700"; } else { box.className += "bg-slate-900 text-white border-slate-800"; }  text.textContent = msg; container.classList.remove("hidden"); clearTimeout(window.__toastTimer); window.__toastTimer = setTimeout(() => { window.hideToast(); }, 4500); };  window.hideToast = function () { document.getElementById("toastContainer").classList.add("hidden"); };  window.copyFromInput = function (inputId, successMsg) { const el = document.getElementById(inputId); if (!el) return; el.select(); el.setSelectionRange(0, 99999); try { document.execCommand("copy"); window.showToast(successMsg, "success"); } catch (e) { window.showToast("コピーに失敗しました。URLを選択してコピーしてください。", "error"); } };  window.copyDirectText = function (textValue, successMsg) { const temp = document.createElement("textarea"); temp.value = textValue; temp.style.position = "fixed"; temp.style.opacity = "0"; document.body.appendChild(temp); temp.select(); try { document.execCommand("copy"); window.showToast(successMsg, "success"); } catch (e) { window.showToast("コピーに失敗しました。", "error"); } finally { document.body.removeChild(temp); } };  function getAuthStorageKey(eventId) { return `team_attendance_verified_${eventId}`;
     }
 
     function isVerifiedPasscode(eventId, expectedPasscode) {
@@ -934,17 +700,13 @@
     function saveVerifiedPasscode(eventId, passcode) {
       try {
         window.sessionStorage.setItem(getAuthStorageKey(eventId), String(passcode));
-      } catch (e) {
-        // 無視
-      }
+      } catch (e) {}
     }
 
     function clearVerifiedPasscode(eventId) {
       try {
         window.sessionStorage.removeItem(getAuthStorageKey(eventId));
-      } catch (e) {
-        // 無視
-      }
+      } catch (e) {}
     }
 
     function hideAllScreens() {
@@ -959,7 +721,6 @@
         activeUnsubscribe();
         activeUnsubscribe = null;
       }
-
       hideAllScreens();
       document.getElementById("loadingScreen").classList.remove("hidden");
 
@@ -982,14 +743,12 @@
     // =========================================================================
     function renderCreateGradeCheckboxes() {
       const container = document.getElementById("createGradesContainer");
-      container.innerHTML = GRADE_OPTIONS.map((grade) => {
-        return `
-          <label class="create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-semibold cursor-pointer transition select-none">
-            <input type="checkbox" name="createGrade" value="${grade}" class="w-4 h-4 accent-emerald-600 rounded" />
-            <span class="text-sm">${grade}</span>
-          </label>
-        `;
-      }).join("");
+      container.innerHTML = GRADE_OPTIONS.map((grade) => `
+        <label class="create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-semibold cursor-pointer transition select-none">
+          <input type="checkbox" name="createGrade" value="${grade}" class="w-4 h-4 accent-emerald-600 rounded" />
+          <span class="text-sm">${grade}</span>
+        </label>
+      `).join("");
 
       container.querySelectorAll('input[name="createGrade"]').forEach((cb) => {
         cb.addEventListener("change", updateCreateGradeLabelStyles);
@@ -999,20 +758,14 @@
     function updateCreateGradeLabelStyles() {
       document.querySelectorAll('input[name="createGrade"]').forEach((cb) => {
         const label = cb.closest("label");
-        if (cb.checked) {
-          label.className =
-            "create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50 text-emerald-950 font-bold cursor-pointer transition select-none";
-        } else {
-          label.className =
-            "create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-semibold cursor-pointer transition select-none";
-        }
+        label.className = cb.checked
+          ? "create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50 text-emerald-950 font-bold cursor-pointer transition select-none"
+          : "create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-semibold cursor-pointer transition select-none";
       });
     }
 
     window.toggleAllCreateGrades = function (checked) {
-      document.querySelectorAll('input[name="createGrade"]').forEach((cb) => {
-        cb.checked = checked;
-      });
+      document.querySelectorAll('input[name="createGrade"]').forEach((cb) => { cb.checked = checked; });
       updateCreateGradeLabelStyles();
     };
 
@@ -1021,16 +774,10 @@
       document.getElementById("screen-create").classList.remove("hidden");
 
       const badge = document.getElementById("connectionModeBadge");
-      if (useFirestore && currentUser) {
-        badge.textContent = "クラウドリアルタイム同期中";
-        badge.className = "text-[11px] font-mono bg-emerald-900/80 text-emerald-200 border border-emerald-700 px-2.5 py-0.5 rounded-full";
-      } else {
-        badge.textContent = "ローカルテスト動作中";
-        badge.className = "text-[11px] font-mono bg-slate-800 text-slate-300 border border-slate-700 px-2.5 py-0.5 rounded-full";
-      }
+      badge.textContent = "GASスプレッドシート連携中";
+      badge.className = "text-[11px] font-mono bg-emerald-900/80 text-emerald-200 border border-emerald-700 px-2.5 py-0.5 rounded-full";
 
       renderCreateGradeCheckboxes();
-
       activeUnsubscribe = subscribeAllEvents((events) => {
         renderCreatedEventsList(events);
       });
@@ -1046,131 +793,46 @@
         return;
       }
 
-      container.innerHTML = events
-        .map((ev) => {
-          const orderedGrades = sortGradesInOrder(ev.targetGrades);
-          const formUrl = buildShareUrl("form", ev.id);
-
-          return `
-            <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div class="min-w-0">
-                <div class="text-sm font-bold text-slate-900 truncate">${escapeHtml(ev.title || "")}</div>
-                <div class="text-xs text-slate-600 mt-0.5">対象学年：${escapeHtml(orderedGrades.join("・"))}</div>
-              </div>
-              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onclick="copyDirectText('${escapeHtml(formUrl)}', '保護者向け入力用URLをコピーしました')"
-                  class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                >
-                  入力URLコピー
-                </button>
-                <button
-                  type="button"
-                  onclick="navigateToRoute('form', '${escapeHtml(ev.id)}')"
-                  class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                >
-                  入力画面を開く
-                </button>
-                <button
-                  type="button"
-                  onclick="navigateToRoute('view', '${escapeHtml(ev.id)}')"
-                  class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                >
-                  確認画面を開く
-                </button>
-              </div>
+      container.innerHTML = events.map((ev) => {
+        const orderedGrades = sortGradesInOrder(ev.targetGrades);
+        const formUrl = buildShareUrl("form", ev.id);
+        return `
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-slate-900 truncate">${escapeHtml(ev.title || "")}</div>
+              <div class="text-xs text-slate-600 mt-0.5">対象学年：${escapeHtml(orderedGrades.join("・"))}</div>
             </div>
-          `;
-        })
-        .join("");
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button type="button" onclick="copyDirectText('${escapeHtml(formUrl)}', '保護者向け入力用URLをコピーしました')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">入力URLコピー</button>
+              <button type="button" onclick="navigateToRoute('form', '${escapeHtml(ev.id)}')" class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">入力画面を開く</button>
+              <button type="button" onclick="navigateToRoute('view', '${escapeHtml(ev.id)}')" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">確認画面を開く</button>
+            </div>
+          </div>
+        `;
+      }).join("");
     }
 
     document.getElementById("createEventForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-
       const title = document.getElementById("eventTitleInput").value.trim();
       const passcode = document.getElementById("eventPasscodeInput").value.trim();
-      const rawChecked = Array.from(document.querySelectorAll('input[name="createGrade"]:checked')).map(
-        (el) => el.value
-      );
+      const rawChecked = Array.from(document.querySelectorAll('input[name="createGrade"]:checked')).map((el) => el.value);
       const targetGrades = sortGradesInOrder(rawChecked);
 
-      if (!title) {
-        window.showToast("大会タイトルを入力してください。", "error");
-        return;
-      }
-      if (targetGrades.length === 0) {
-        window.showToast("対象学年を1つ以上選択してください。", "error");
-        return;
-      }
-      if (!passcode) {
-        window.showToast("確認画面用パスコードを入力してください。", "error");
-        return;
-      }
+      if (!title) return window.showToast("大会タイトルを入力してください。", "error");
+      if (targetGrades.length === 0) return window.showToast("対象学年を1つ以上選択してください。", "error");
+      if (!passcode) return window.showToast("確認画面用パスコードを入力してください。", "error");
 
       const btn = document.getElementById("createSubmitBtn");
       btn.disabled = true;
       btn.textContent = "作成中...";
 
       try {
-        const newId = await createEventRecord({
-          title,
-          targetGrades,
-          passcode,
-          createdAt: Date.now()
-        });
-
+        const newId = await createEventRecord({ title, targetGrades, passcode });
         const formUrl = buildShareUrl("form", newId);
         const viewUrl = buildShareUrl("view", newId);
 
-        document.getElementById("latestEventTitle").textContent = `${title}（対象：${targetGrades.join("・")}）`;
-        document.getElementById("latestFormUrl").value = formUrl;
-        document.getElementById("latestViewUrl").value = viewUrl;
-
-        document.getElementById("latestOpenFormBtn").onclick = () => window.navigateToRoute("form", newId);
-        document.getElementById("latestOpenViewBtn").onclick = () => window.navigateToRoute("view", newId);
-
-        document.getElementById("latestCreatedCard").classList.remove("hidden");
-        document.getElementById("eventTitleInput").value = "";
-
-        window.showToast("フォームを作成しました！URLをコピーして共有してください。", "success");
-      } catch (err) {
-        console.error("フォーム作成エラー:", err);
-        window.showToast("フォームの作成に失敗しました。", "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "フォームを作成する";
-      }
-    });
-
-    // =========================================================================
-    // 画面②：保護者向け入力画面
-    // =========================================================================
-    async function initFormScreen(eventId) {
-      try {
-        const eventData = await fetchEventById(eventId);
-        hideAllScreens();
-        document.getElementById("screen-form").classList.remove("hidden");
-
-        if (!eventData) {
-          document.getElementById("formNotFoundBox").classList.remove("hidden");
-          document.getElementById("formMainCard").classList.add("hidden");
-          return;
-        }
-
-        eventData.targetGrades = sortGradesInOrder(eventData.targetGrades);
-        currentEventData = eventData;
-        lastSubmittedEntry = null;
-
-        document.getElementById("formNotFoundBox").classList.add("hidden");
-        document.getElementById("formMainCard").classList.remove("hidden");
-        document.getElementById("formCompletedView").classList.add("hidden");
-        document.getElementById("parentResponseForm").classList.remove("hidden");
-
-        document.getElementById("formEventTitle").textContent = eventData.title;
-        document.getElementById("formEventGrades").textContent =
-          `対象学年：${eventData.targetGrades.join("・")}`;
+        document.getElementById("latestEventTitle").textContent = `${title}（対象：${targetGrades.join("・")}）`; document.getElementById("latestFormUrl").value = formUrl; document.getElementById("latestViewUrl").value = viewUrl; document.getElementById("latestOpenFormBtn").onclick = () => window.navigateToRoute("form", newId); document.getElementById("latestOpenViewBtn").onclick = () => window.navigateToRoute("view", newId);  document.getElementById("latestCreatedCard").classList.remove("hidden"); document.getElementById("eventTitleInput").value = "";  if (activeRoute.mode === "" && typeof activeUnsubscribe === "function") { activeUnsubscribe(); activeUnsubscribe = subscribeAllEvents((events) => renderCreatedEventsList(events)); }  window.showToast("フォームを作成しました！URLをコピーして共有してください。", "success"); } catch (err) { console.error("フォーム作成エラー:", err); window.showToast("フォームの作成に失敗しました。", "error"); } finally { btn.disabled = false; btn.textContent = "フォームを作成する"; } });  // ========================================================================= // 画面②：保護者向け入力画面 // ========================================================================= async function initFormScreen(eventId) { try { const eventData = await fetchEventById(eventId); hideAllScreens(); document.getElementById("screen-form").classList.remove("hidden");  if (!eventData) { document.getElementById("formNotFoundBox").classList.remove("hidden"); document.getElementById("formMainCard").classList.add("hidden"); return; }  eventData.targetGrades = sortGradesInOrder(eventData.targetGrades); currentEventData = eventData; lastSubmittedEntry = null;  document.getElementById("formNotFoundBox").classList.add("hidden"); document.getElementById("formMainCard").classList.remove("hidden"); document.getElementById("formCompletedView").classList.add("hidden"); document.getElementById("parentResponseForm").classList.remove("hidden");  document.getElementById("formEventTitle").textContent = eventData.title; document.getElementById("formEventGrades").textContent = `対象学年：${eventData.targetGrades.join("・")}`;
 
         selectedParentGrade = eventData.targetGrades.length === 1 ? eventData.targetGrades[0] : "";
         selectedParentStatus = "";
@@ -1190,518 +852,7 @@
     function renderFormGradeOptions() {
       const container = document.getElementById("formGradeOptions");
       const grades = currentEventData?.targetGrades || [];
-
-      container.innerHTML = grades
-        .map((grade) => {
-          const isSelected = selectedParentGrade === grade;
-          return `
-            <label class="flex items-center justify-center gap-2 py-3.5 px-3 rounded-xl border-2 font-bold text-sm sm:text-base transition cursor-pointer select-none ${
-              isSelected
-                ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
-                : "border-slate-200 bg-white hover:bg-slate-50 text-slate-800"
-            }">
-              <input
-                type="radio"
-                name="parentGradeRadio"
-                value="${escapeHtml(grade)}"
-                ${isSelected ? "checked" : ""}
-                onchange="selectParentGrade('${escapeHtml(grade)}')"
-                class="sr-only"
-              />
-              <span>${escapeHtml(grade)}</span>
-            </label>
-          `;
-        })
-        .join("");
-    }
-
-    window.selectParentGrade = function (grade) {
-      selectedParentGrade = grade;
-      renderFormGradeOptions();
-    };
-
-    window.setParentStatus = function (status) {
-      selectedParentStatus = status;
-      updateParentStatusButtons();
-    };
-
-    function updateParentStatusButtons() {
-      const attendBtn = document.getElementById("choiceAttendBtn");
-      const absentBtn = document.getElementById("choiceAbsentBtn");
-
-      if (selectedParentStatus === "参加") {
-        attendBtn.className =
-          "py-4 px-4 rounded-xl border-2 border-emerald-600 bg-emerald-600 text-white font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer";
-        absentBtn.className =
-          "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
-      } else if (selectedParentStatus === "不参加") {
-        absentBtn.className =
-          "py-4 px-4 rounded-xl border-2 border-rose-600 bg-rose-600 text-white font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer";
-        attendBtn.className =
-          "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
-      } else {
-        attendBtn.className =
-          "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
-        absentBtn.className =
-          "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
-      }
-    }
-
-    function showPlayerNameError(msg) {
-      const el = document.getElementById("playerNameError");
-      el.textContent = msg;
-      el.classList.remove("hidden");
-    }
-
-    function hidePlayerNameError() {
-      const el = document.getElementById("playerNameError");
-      el.textContent = "";
-      el.classList.add("hidden");
-    }
-
-    function validateHiraganaOnlyNoSpace(name) {
-      if (!name || name.length === 0) {
-        return "選手名を入力してください。";
-      }
-      if (/[\s\u3000]/.test(name)) {
-        return "スペース（半角・全角）は入れずに、つめて入力してください（例：やまだたろう）。";
-      }
-      if (!/^[ぁ-んー]+$/.test(name)) {
-        return "全角ひらがなのみで入力してください（カタカナ・漢字・英数字・記号は使用できません）。";
-      }
-      return "";
-    }
-
-    window.resetFormForNextSibling = function () {
-      document.getElementById("formCompletedView").classList.add("hidden");
-      document.getElementById("parentResponseForm").classList.remove("hidden");
-      document.getElementById("playerNameInput").value = "";
-      document.getElementById("playerRemarkInput").value = "";
-      selectedParentStatus = "";
-      if (currentEventData?.targetGrades?.length !== 1) {
-        selectedParentGrade = "";
-      }
-      hidePlayerNameError();
-      renderFormGradeOptions();
-      updateParentStatusButtons();
-    };
-
-    window.editLastSubmittedForm = function () {
-      document.getElementById("formCompletedView").classList.add("hidden");
-      document.getElementById("parentResponseForm").classList.remove("hidden");
-      if (lastSubmittedEntry) {
-        selectedParentGrade = lastSubmittedEntry.grade;
-        selectedParentStatus = lastSubmittedEntry.status;
-        document.getElementById("playerNameInput").value = lastSubmittedEntry.playerName;
-        document.getElementById("playerRemarkInput").value = lastSubmittedEntry.remark;
-        renderFormGradeOptions();
-        updateParentStatusButtons();
-      }
-      hidePlayerNameError();
-    };
-
-    document.getElementById("parentResponseForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      hidePlayerNameError();
-
-      if (!currentEventData) return;
-
-      if (!selectedParentGrade || !currentEventData.targetGrades.includes(selectedParentGrade)) {
-        window.showToast("学年を選択してください。", "error");
-        return;
-      }
-
-      const playerName = document.getElementById("playerNameInput").value;
-      const nameError = validateHiraganaOnlyNoSpace(playerName);
-      if (nameError) {
-        showPlayerNameError(nameError);
-        document.getElementById("playerNameInput").focus();
-        return;
-      }
-
-      if (!selectedParentStatus) {
-        window.showToast("「参加」または「不参加」を選択してください。", "error");
-        return;
-      }
-
-      const remark = document.getElementById("playerRemarkInput").value;
-      const btn = document.getElementById("parentSubmitBtn");
-      btn.disabled = true;
-      btn.textContent = "送信中...";
-
-      try {
-        await upsertResponseRecord(
-          currentEventData.id,
-          selectedParentGrade,
-          playerName,
-          selectedParentStatus,
-          remark
-        );
-
-        lastSubmittedEntry = {
-          grade: selectedParentGrade,
-          playerName,
-          status: selectedParentStatus,
-          remark
-        };
-
-        const trimmedRemark = remark.trim();
-        document.getElementById("formCompletedDetails").innerHTML = `
-          <div><span class="text-slate-500 font-semibold">大会名：</span><span class="font-bold">${escapeHtml(currentEventData.title)}</span></div>
-          <div><span class="text-slate-500 font-semibold">学年：</span><span class="font-bold">${escapeHtml(selectedParentGrade)}</span></div>
-          <div><span class="text-slate-500 font-semibold">選手名：</span><span class="font-bold">${escapeHtml(playerName)}</span></div>
-          <div><span class="text-slate-500 font-semibold">出欠：</span><span class="font-bold">${escapeHtml(selectedParentStatus)}</span></div>
-          <div><span class="text-slate-500 font-semibold">備考：</span><span class="font-bold">${trimmedRemark ? escapeHtml(trimmedRemark) : "なし"}</span></div>
-        `;
-
-        document.getElementById("parentResponseForm").classList.add("hidden");
-        document.getElementById("formCompletedView").classList.remove("hidden");
-      } catch (err) {
-        console.error("回答送信エラー:", err);
-        window.showToast("送信に失敗しました。通信環境をご確認のうえ再度お試しください。", "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "出欠を送信する";
-      }
-    });
-
-    // =========================================================================
-    // 画面③：確認画面（自分・指導者用）
-    // =========================================================================
-    async function initViewScreen(eventId) {
-      try {
-        const eventData = await fetchEventById(eventId);
-        hideAllScreens();
-        document.getElementById("screen-view").classList.remove("hidden");
-
-        if (!eventData) {
-          document.getElementById("viewNotFoundBox").classList.remove("hidden");
-          document.getElementById("viewAuthBox").classList.add("hidden");
-          document.getElementById("viewDashboard").classList.add("hidden");
-          return;
-        }
-
-        eventData.targetGrades = sortGradesInOrder(eventData.targetGrades);
-        currentEventData = eventData;
-
-        document.getElementById("viewNotFoundBox").classList.add("hidden");
-
-        if (isVerifiedPasscode(eventData.id, eventData.passcode)) {
-          openViewDashboard();
-        } else {
-          document.getElementById("viewAuthBox").classList.remove("hidden");
-          document.getElementById("viewDashboard").classList.add("hidden");
-          document.getElementById("viewAuthTitle").textContent = `${eventData.title}（確認画面）`;
-          document.getElementById("viewPasscodeInput").value = "";
-          document.getElementById("viewAuthError").classList.add("hidden");
-        }
-      } catch (err) {
-        console.error("確認画面初期化エラー:", err);
-        hideAllScreens();
-        document.getElementById("screen-view").classList.remove("hidden");
-        document.getElementById("viewNotFoundBox").classList.remove("hidden");
-      }
-    }
-
-    document.getElementById("viewPasscodeForm").addEventListener("submit", (e) => {
-      e.preventDefault();
-      if (!currentEventData) return;
-
-      const entered = document.getElementById("viewPasscodeInput").value.trim();
-      if (entered === String(currentEventData.passcode)) {
-        saveVerifiedPasscode(currentEventData.id, currentEventData.passcode);
-        document.getElementById("viewAuthError").classList.add("hidden");
-        openViewDashboard();
-      } else {
-        document.getElementById("viewAuthError").classList.remove("hidden");
-      }
-    });
-
-    function openViewDashboard() {
-      if (!currentEventData) return;
-      document.getElementById("viewAuthBox").classList.add("hidden");
-      document.getElementById("viewDashboard").classList.remove("hidden");
-
-      document.getElementById("viewEventTitle").textContent = currentEventData.title;
-
-      const formUrl = buildShareUrl("form", currentEventData.id);
-      document.getElementById("viewCopyFormUrlBtn").onclick = () =>
-        window.copyDirectText(formUrl, "保護者向け入力用URLをコピーしました");
-      document.getElementById("viewSwitchToFormBtn").onclick = () =>
-        window.navigateToRoute("form", currentEventData.id);
-      document.getElementById("viewDeleteEventBtn").onclick = () => openDeleteModal();
-
-      activeUnsubscribe = subscribeEventResponses(
-        currentEventData.id,
-        currentEventData.targetGrades,
-        (responses) => {
-          renderViewDashboard(responses);
-        }
-      );
-    }
-
-    // 個別回答データの削除確認モーダル
-    window.openDeleteResponseModal = function (docId, grade, playerName) {
-      pendingDeleteResponseId = docId;
-      document.getElementById("deleteResponseModalText").innerHTML =
-        `「<strong>${escapeHtml(grade)}：${escapeHtml(playerName)}</strong>」の回答データを削除しますか？<br><span class="text-xs text-neutral-700">※誤登録や重複データの整理用です。</span>`;
-      const modal = document.getElementById("deleteResponseModal");
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-    };
-
-    window.closeDeleteResponseModal = function () {
-      pendingDeleteResponseId = null;
-      const modal = document.getElementById("deleteResponseModal");
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
-    };
-
-    document.getElementById("deleteResponseConfirmBtn").addEventListener("click", async () => {
-      if (!pendingDeleteResponseId) return;
-      const targetId = pendingDeleteResponseId;
-      const btn = document.getElementById("deleteResponseConfirmBtn");
-      btn.disabled = true;
-      btn.textContent = "削除中...";
-
-      try {
-        await deleteSingleResponseRecord(targetId);
-        window.closeDeleteResponseModal();
-        window.showToast("該当の回答データを削除しました。", "success");
-      } catch (err) {
-        console.error("個別削除エラー:", err);
-        window.showToast("削除に失敗しました。", "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "削除する";
-      }
-    });
-
-    function renderViewDashboard(responses) {
-      const targetGrades = currentEventData?.targetGrades || [];
-
-      const totalAttend = responses.filter((r) => r.status === "参加").length;
-      const totalAbsent = responses.filter((r) => r.status === "不参加").length;
-
-      const attendBreakdown = targetGrades
-        .map((g) => `${g}:${responses.filter((r) => r.grade === g && r.status === "参加").length}名`)
-        .join("、");
-
-      const absentBreakdown = targetGrades
-        .map((g) => `${g}:${responses.filter((r) => r.grade === g && r.status === "不参加").length}名`)
-        .join("、");
-
-      const attendDetail = attendBreakdown ? `（${attendBreakdown}）` : "";
-      const absentDetail = absentBreakdown ? `（${absentBreakdown}）` : "";
-
-      document.getElementById("viewTotalSummary").textContent =
-        `全体合計：参加${totalAttend}名${attendDetail} ／ 不参加${totalAbsent}名${absentDetail}`;
-
-      const wrapper = document.getElementById("viewGradeTableWrapper");
-      const colCount = Math.max(targetGrades.length, 1);
-
-      const headerCells = targetGrades
-        .map(
-          (g) => `
-            <th class="border-2 border-black bg-white text-black px-3 py-2.5 text-center text-lg font-bold min-w-[180px]">
-              ${escapeHtml(g)}
-            </th>
-          `
-        )
-        .join("");
-
-      const attendCells = targetGrades
-        .map((g) => {
-          const list = responses.filter((r) => r.grade === g && r.status === "参加");
-          const listHtml =
-            list.length > 0
-              ? `<ol class="space-y-1.5 text-sm sm:text-base font-medium text-black">
-                  ${list
-                    .map(
-                      (r, idx) =>
-                        `<li class="border-b border-neutral-300 pb-1 last:border-b-0 flex items-center justify-between gap-2">
-                          <span>${idx + 1}. ${escapeHtml(r.playerName)}</span>
-                          <button
-                            type="button"
-                            onclick="openDeleteResponseModal('${escapeHtml(r.id)}', '${escapeHtml(r.grade)}', '${escapeHtml(r.playerName)}')"
-                            class="no-print text-[11px] font-bold border border-black px-1.5 py-0.5 rounded bg-white hover:bg-rose-600 hover:text-white hover:border-rose-600 transition shrink-0 cursor-pointer"
-                            title="この回答を削除"
-                          >
-                            削除
-                          </button>
-                        </li>`
-                    )
-                    .join("")}
-                </ol>`
-              : `<p class="text-sm text-neutral-600">なし</p>`;
-
-          return `
-            <td class="border-2 border-black bg-white text-black p-3.5 align-top min-w-[180px]">
-              <div class="font-bold text-sm sm:text-base text-black border-b border-black pb-1.5 mb-2.5">
-                参加（${list.length}名）
-              </div>
-              ${listHtml}
-            </td>
-          `;
-        })
-        .join("");
-
-      const absentCells = targetGrades
-        .map((g) => {
-          const list = responses.filter((r) => r.grade === g && r.status === "不参加");
-          const listHtml =
-            list.length > 0
-              ? `<ol class="space-y-1.5 text-sm sm:text-base font-medium text-black">
-                  ${list
-                    .map(
-                      (r, idx) =>
-                        `<li class="border-b border-neutral-300 pb-1 last:border-b-0 flex items-center justify-between gap-2">
-                          <span>${idx + 1}. ${escapeHtml(r.playerName)}</span>
-                          <button
-                            type="button"
-                            onclick="openDeleteResponseModal('${escapeHtml(r.id)}', '${escapeHtml(r.grade)}', '${escapeHtml(r.playerName)}')"
-                            class="no-print text-[11px] font-bold border border-black px-1.5 py-0.5 rounded bg-white hover:bg-rose-600 hover:text-white hover:border-rose-600 transition shrink-0 cursor-pointer"
-                            title="この回答を削除"
-                          >
-                            削除
-                          </button>
-                        </li>`
-                    )
-                    .join("")}
-                </ol>`
-              : `<p class="text-sm text-neutral-600">なし</p>`;
-
-          return `
-            <td class="border-2 border-black bg-white text-black p-3.5 align-top min-w-[180px]">
-              <div class="font-bold text-sm sm:text-base text-black border-b border-black pb-1.5 mb-2.5">
-                不参加（${list.length}名）
-              </div>
-              ${listHtml}
-            </td>
-          `;
-        })
-        .join("");
-
-      wrapper.innerHTML = `
-        <table class="w-full border-collapse border-2 border-black bg-white text-black" style="table-layout: fixed; min-width: ${colCount * 185}px;">
-          <thead>
-            <tr>${headerCells}</tr>
-          </thead>
-          <tbody>
-            <tr>${attendCells}</tr>
-            <tr>${absentCells}</tr>
-          </tbody>
-        </table>
-      `;
-
-      const remarkEntries = responses.filter(
-        (r) => typeof r.remark === "string" && r.remark.trim().length > 0
-      );
-      document.getElementById("viewRemarksBadge").textContent = `${remarkEntries.length}件`;
-
-      const remarksContainer = document.getElementById("viewRemarksContainer");
-      if (remarkEntries.length === 0) {
-        remarksContainer.innerHTML = `<p class="text-sm text-neutral-600">備考の記載はありません。</p>`;
-      } else {
-        remarksContainer.innerHTML = remarkEntries
-          .map(
-            (r) => `
-              <div class="border border-black rounded-lg px-3.5 py-2.5 bg-white text-black leading-relaxed">
-                <span class="font-bold">・${escapeHtml(r.playerName)}（${escapeHtml(r.grade)}・${escapeHtml(r.status)}）：</span>
-                <span class="break-words">${escapeHtml(r.remark.trim())}</span>
-              </div>
-            `
-          )
-          .join("");
-      }
-    }
-
-    // =========================================================================
-    // 手動削除モーダル制御（大会全体削除）
-    // =========================================================================
-    function openDeleteModal() {
-      if (!currentEventData) return;
-      document.getElementById("deleteModalDescription").innerHTML =
-        `大会「<strong>${escapeHtml(currentEventData.title)}</strong>」の大会情報と登録されているすべての回答データを削除します。<br>削除したデータは元に戻せません。`;
-      document.getElementById("deleteModalPasscodeInput").value = "";
-      document.getElementById("deleteModalError").classList.add("hidden");
-
-      const modal = document.getElementById("deleteConfirmModal");
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-      document.getElementById("deleteModalPasscodeInput").focus();
-    }
-
-    window.closeDeleteModal = function () {
-      const modal = document.getElementById("deleteConfirmModal");
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
-    };
-
-    document.getElementById("deleteModalConfirmBtn").addEventListener("click", async () => {
-      if (!currentEventData) return;
-      const entered = document.getElementById("deleteModalPasscodeInput").value.trim();
-      const errEl = document.getElementById("deleteModalError");
-
-      if (entered !== String(currentEventData.passcode)) {
-        errEl.textContent = "パスコードが一致しません。正しいパスコードを入力してください。";
-        errEl.classList.remove("hidden");
-        return;
-      }
-
-      const btn = document.getElementById("deleteModalConfirmBtn");
-      btn.disabled = true;
-      btn.textContent = "削除中...";
-
-      try {
-        const deletedTitle = currentEventData.title;
-        const deletedId = currentEventData.id;
-        await deleteEventAndResponses(deletedId);
-        clearVerifiedPasscode(deletedId);
-        window.closeDeleteModal();
-        window.showToast(`「${deletedTitle}」のデータをすべて削除しました。`, "success");
-        window.navigateToRoute("", "");
-      } catch (err) {
-        console.error("手動削除エラー:", err);
-        errEl.textContent = "削除処理に失敗しました。もう一度お試しください。";
-        errEl.classList.remove("hidden");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "完全に削除する";
-      }
-    });
-
-    // =========================================================================
-    // アプリ起動エントリーポイント
-    // =========================================================================
-    function withTimeout(promise, ms) {
-      return Promise.race([
-        promise,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Auth timeout")), ms))
-      ]);
-    }
-
-    async function bootstrapApp() {
-      if (useFirestore && auth) {
-        try {
-          if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
-            const cred = await withTimeout(signInWithCustomToken(auth, __initial_auth_token), 2000);
-            currentUser = cred.user;
-          } else {
-            const cred = await withTimeout(signInAnonymously(auth), 2000);
-            currentUser = cred.user;
-          }
-        } catch (authErr) {
-          console.warn("認証待機タイムアウトまたはフォールバック:", authErr);
-          useFirestore = false;
-        }
-      }
-
-      activeRoute = readInitialRouteFromUrl();
-      await renderActiveRoute();
-    }
-
-    bootstrapApp();
-  </script>
-</body>
-</html>
+      container.innerHTML = grades.map((grade) => {
+        const isSelected = selectedParentGrade === grade;
+        return `
+          <label class="flex items-center justify-center gap-2 py-3.5 px-3 rounded-xl border-2 font-bold text
