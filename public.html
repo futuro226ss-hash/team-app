@@ -1,0 +1,1418 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>スポーツチーム出欠確認アプリ</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+    }
+    .coach-sheet {
+      background-color: #ffffff;
+      color: #000000;
+    }
+    @media print {
+      .no-print {
+        display: none !important;
+      }
+      body {
+        background-color: #ffffff !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen antialiased">
+
+  <div id="app" class="min-h-screen flex flex-col">
+
+    <!-- 共通通知バナー -->
+    <div id="toastContainer" class="no-print fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-lg hidden">
+      <div id="toastBox" class="rounded-xl px-4 py-3 text-sm font-bold shadow-lg border flex items-center justify-between gap-3">
+        <span id="toastMessage"></span>
+        <button type="button" onclick="hideToast()" class="text-xs underline shrink-0 opacity-80 hover:opacity-100 cursor-pointer p-1">
+          閉じる
+        </button>
+      </div>
+    </div>
+
+    <!-- カスタム手動削除確認モーダル（大会全体削除用） -->
+    <div id="deleteConfirmModal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4">
+      <div class="bg-white text-black border-2 border-black rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-black pb-2">
+          <h3 class="text-lg font-bold text-black">大会データの手動削除（最終確認）</h3>
+          <button type="button" onclick="closeDeleteModal()" class="text-xs font-bold underline cursor-pointer p-1">閉じる</button>
+        </div>
+        <p id="deleteModalDescription" class="text-sm text-black leading-relaxed"></p>
+        <div>
+          <label for="deleteModalPasscodeInput" class="block text-xs font-bold text-black mb-1">
+            確認のため、この大会のパスコードを再入力してください <span class="text-rose-600">*</span>
+          </label>
+          <input
+            type="password"
+            id="deleteModalPasscodeInput"
+            autocomplete="off"
+            placeholder="パスコードを入力"
+            class="w-full rounded-xl border-2 border-black bg-white text-black px-3.5 py-2.5 text-base focus:outline-none"
+          />
+          <p id="deleteModalError" class="hidden text-xs font-bold text-rose-700 mt-1.5"></p>
+        </div>
+        <div class="flex items-center justify-end gap-3 pt-2">
+          <button
+            type="button"
+            onclick="closeDeleteModal()"
+            class="px-4 py-2.5 rounded-xl border border-black bg-white hover:bg-neutral-100 text-black text-sm font-bold cursor-pointer"
+          >
+            キャンセル
+          </button>
+          <button
+            type="button"
+            id="deleteModalConfirmBtn"
+            class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold cursor-pointer"
+          >
+            完全に削除する
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 個別回答削除確認モーダル（重複・誤登録データ用） -->
+    <div id="deleteResponseModal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4">
+      <div class="bg-white text-black border-2 border-black rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-black pb-2">
+          <h3 class="text-base font-bold text-black">個別回答データの削除</h3>
+          <button type="button" onclick="closeDeleteResponseModal()" class="text-xs font-bold underline cursor-pointer p-1">閉じる</button>
+        </div>
+        <p id="deleteResponseModalText" class="text-sm text-black leading-relaxed"></p>
+        <div class="flex items-center justify-end gap-3 pt-2">
+          <button
+            type="button"
+            onclick="closeDeleteResponseModal()"
+            class="px-4 py-2 rounded-xl border border-black bg-white hover:bg-neutral-100 text-black text-sm font-bold cursor-pointer"
+          >
+            キャンセル
+          </button>
+          <button
+            type="button"
+            id="deleteResponseConfirmBtn"
+            class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold cursor-pointer"
+          >
+            削除する
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ローディング画面 -->
+    <div id="loadingScreen" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+      <div class="w-10 h-10 border-4 border-slate-300 border-t-emerald-600 rounded-full animate-spin mb-3"></div>
+      <p class="text-sm font-semibold text-slate-700">システムを準備しています...</p>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- 画面①：フォーム作成画面（管理者用・トップ画面）                       -->
+    <!-- ===================================================================== -->
+    <main id="screen-create" class="hidden flex-1 max-w-3xl w-full mx-auto px-4 py-6 sm:py-8 space-y-6">
+      <header class="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+          <span class="inline-block text-xs font-bold bg-emerald-500 text-slate-950 px-2.5 py-0.5 rounded-full">
+            管理者用・フォーム作成
+          </span>
+          <span id="connectionModeBadge" class="text-[11px] font-mono bg-emerald-900/80 text-emerald-200 border border-emerald-700 px-2.5 py-0.5 rounded-full">
+            GASスプレッドシート連携中
+          </span>
+        </div>
+        <h1 id="createHeaderTitle" class="text-xl sm:text-2xl font-bold tracking-tight">チーム出欠確認フォーム作成</h1>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1">
+          大会ごとの専用URLを発行します。保護者・指導者ともにログイン不要ですぐに利用できます。
+        </p>
+      </header>
+
+      <!-- 新規フォーム作成カード -->
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+        <h2 class="text-base sm:text-lg font-bold text-slate-900 pb-3 border-b border-slate-100">
+          新しい大会フォームを作成
+        </h2>
+
+        <form id="createEventForm" class="mt-4 space-y-5">
+          <!-- 1. 大会タイトル -->
+          <div>
+            <label for="eventTitleInput" class="block text-sm font-bold text-slate-800 mb-1.5">
+              1. 大会タイトル（日程を含めて入力） <span class="text-rose-600">*</span>
+            </label>
+            <input
+              type="text"
+              id="eventTitleInput"
+              required
+              placeholder="例：11/20 さがくまサッカーフェス"
+              class="w-full rounded-xl border border-slate-300 px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <!-- 2. 対象区分・学年 -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="block text-sm font-bold text-slate-800">
+                2. 対象区分・学年（1つ以上選択） <span class="text-rose-600">*</span>
+              </span>
+              <div class="flex gap-3">
+                <button type="button" onclick="toggleAllCreateGrades(true)" class="text-xs text-emerald-700 font-semibold underline cursor-pointer py-1">全選択</button>
+                <button type="button" onclick="toggleAllCreateGrades(false)" class="text-xs text-slate-500 font-semibold underline cursor-pointer py-1">解除</button>
+              </div>
+            </div>
+            <div id="createGradesContainer" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-2">
+              <!-- JSで生成 -->
+            </div>
+          </div>
+
+          <!-- 3. 確認画面用パスコード -->
+          <div>
+            <label for="eventPasscodeInput" class="block text-sm font-bold text-slate-800 mb-1.5">
+              3. 確認画面用パスコード（4文字以上推奨） <span class="text-rose-600">*</span>
+            </label>
+            <input
+              type="text"
+              id="eventPasscodeInput"
+              required
+              minlength="4"
+              placeholder="例：1234"
+              class="w-full rounded-xl border border-slate-300 px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <p class="text-xs text-slate-500 mt-1">※自分・指導者が集計画面を開く際やデータ削除時に使用します。</p>
+          </div>
+
+          <button
+            type="submit"
+            id="createSubmitBtn"
+            class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base py-3.5 px-6 rounded-xl shadow-sm transition cursor-pointer"
+          >
+            フォームを作成する
+          </button>
+        </form>
+      </section>
+
+      <!-- 直近で発行されたURL表示エリア -->
+      <section id="latestCreatedCard" class="hidden bg-emerald-50 rounded-2xl border-2 border-emerald-400 p-5 sm:p-6 space-y-4 shadow-sm">
+        <div>
+          <span class="text-xs font-bold bg-emerald-600 text-white px-2.5 py-0.5 rounded-full">URL発行完了</span>
+          <h3 id="latestEventTitle" class="text-lg font-bold text-emerald-950 mt-1">大会名</h3>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- 保護者向け入力用URL -->
+          <div class="bg-white rounded-xl border border-emerald-200 p-4 space-y-2.5">
+            <div class="text-xs font-bold text-emerald-800">📱 保護者向け入力用URL（LINE共有用）</div>
+            <input
+              type="text"
+              id="latestFormUrl"
+              readonly
+              class="w-full text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700"
+            />
+            <div class="flex gap-2">
+              <button
+                type="button"
+                onclick="copyFromInput('latestFormUrl', '保護者向け入力用URLをコピーしました')"
+                class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 px-3 rounded-lg transition cursor-pointer"
+              >
+                URLをコピー
+              </button>
+              <button
+                type="button"
+                id="latestOpenFormBtn"
+                class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-xs font-bold py-2.5 px-3 rounded-lg transition cursor-pointer"
+              >
+                その場で開く
+              </button>
+            </div>
+          </div>
+
+          <!-- 確認用URL（自分・指導者用） -->
+          <div class="bg-white rounded-xl border border-slate-300 p-4 space-y-2.5">
+            <div class="text-xs font-bold text-slate-800">🔒 確認用URL（自分・指導者用）</div>
+            <input
+              type="text"
+              id="latestViewUrl"
+              readonly
+              class="w-full text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700"
+            />
+            <div class="flex gap-2">
+              <button
+                type="button"
+                onclick="copyFromInput('latestViewUrl', '確認用URLをコピーしました')"
+                class="flex-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold py-2.5 px-3 rounded-lg transition cursor-pointer"
+              >
+                URLをコピー
+              </button>
+              <button
+                type="button"
+                id="latestOpenViewBtn"
+                class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-xs font-bold py-2.5 px-3 rounded-lg transition cursor-pointer"
+              >
+                その場で開く
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 作成済み大会の一覧表示 -->
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm sm:text-base font-bold text-slate-900">作成済みの大会一覧</h2>
+          <span id="eventsCountBadge" class="text-xs font-bold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full">0件</span>
+        </div>
+        <div id="eventsListContainer" class="space-y-2.5">
+          <p class="text-xs sm:text-sm text-slate-500">作成済みの大会はまだありません。</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 画面②：保護者向け入力画面                                             -->
+    <!-- ===================================================================== -->
+    <main id="screen-form" class="hidden flex-1 max-w-xl w-full mx-auto px-4 py-6 sm:py-8">
+      <!-- 大会が見つからない場合 -->
+      <div id="formNotFoundBox" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-6 text-center space-y-3">
+        <div class="text-3xl">📋</div>
+        <h2 class="text-lg font-bold text-slate-900">この出欠フォームは終了したか、存在しません</h2>
+        <p class="text-sm text-slate-600">
+          すでに削除された大会か、URLが正しくない可能性があります。
+        </p>
+        <div class="pt-2">
+          <button
+            type="button"
+            onclick="navigateToRoute('', '')"
+            class="text-xs font-semibold text-slate-600 underline hover:text-slate-900 cursor-pointer p-2"
+          >
+            トップ（フォーム作成画面）へ戻る
+          </button>
+        </div>
+      </div>
+
+      <!-- 保護者入力フォームカード -->
+      <div id="formMainCard" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="bg-emerald-700 text-white px-5 py-5 sm:px-6">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <span class="inline-block text-xs font-bold bg-emerald-950/50 px-2.5 py-0.5 rounded-full">
+              出欠回答フォーム
+            </span>
+          </div>
+          <h1 id="formEventTitle" class="text-xl sm:text-2xl font-bold leading-snug">
+            大会タイトル
+          </h1>
+          <p id="formEventGrades" class="text-xs sm:text-sm text-emerald-100 mt-1.5 font-medium">
+            対象区分：--
+          </p>
+        </div>
+
+        <!-- 送信完了ビュー -->
+        <div id="formCompletedView" class="hidden p-6 space-y-4">
+          <div class="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-5 space-y-3">
+            <div class="text-lg font-bold text-emerald-950 flex items-center gap-2">
+              <span>✅ 出欠を送信しました</span>
+            </div>
+            <div id="formCompletedDetails" class="bg-white rounded-xl p-4 border border-emerald-200 text-sm text-slate-900 space-y-1.5">
+              <!-- JSで送信内容詳細を表示 -->
+            </div>
+            <p class="text-xs sm:text-sm text-emerald-950 leading-relaxed">
+              ※同じ大会・同じ区分・同じ選手名で再送信すると、最新の内容に自動上書きされます。
+            </p>
+          </div>
+          <div class="space-y-2.5">
+            <button
+              type="button"
+              onclick="resetFormForNextSibling()"
+              class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 px-4 rounded-xl transition cursor-pointer"
+            >
+              続けて別選手を入力する
+            </button>
+            <button
+              type="button"
+              onclick="editLastSubmittedForm()"
+              class="w-full bg-white hover:bg-slate-50 text-slate-900 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl transition cursor-pointer"
+            >
+              内容を修正して再送信する
+            </button>
+          </div>
+        </div>
+
+        <!-- 入力フォーム本体 -->
+        <form id="parentResponseForm" class="p-5 sm:p-6 space-y-5">
+          <!-- 1. 区分・学年 -->
+          <div>
+            <span class="block text-sm font-bold text-slate-900 mb-1.5">
+              1. 区分・学年 <span class="text-rose-600">*</span>
+            </span>
+            <div id="formGradeOptions" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label="区分・学年選択">
+              <!-- JSで対象区分ラジオボタンを生成 -->
+            </div>
+          </div>
+
+          <!-- 2. 選手名 -->
+          <div>
+            <label for="playerNameInput" class="block text-sm font-bold text-slate-900 mb-1">
+              2. 選手名 <span class="text-rose-600">*</span>
+            </label>
+            <div id="playerNameGuideBox" class="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-amber-950 font-bold mb-2">
+              全角ひらがなのみ・スペースなしで入力してください（例：やまだたろう）
+            </div>
+            <input
+              type="text"
+              id="playerNameInput"
+              required
+              autocomplete="off"
+              placeholder="例：やまだたろう"
+              class="w-full rounded-xl border border-slate-300 px-4 py-3 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <p id="playerNameError" class="hidden text-xs sm:text-sm font-bold text-rose-700 mt-1.5 bg-rose-50 border border-rose-300 rounded-lg px-3 py-2"></p>
+          </div>
+
+          <!-- 3. 出欠 -->
+          <div>
+            <span class="block text-sm font-bold text-slate-900 mb-1.5">
+              3. 出欠 <span class="text-rose-600">*</span>
+            </span>
+            <div class="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                id="choiceAttendBtn"
+                onclick="setParentStatus('参加')"
+                class="py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>⭕ 参加</span>
+              </button>
+              <button
+                type="button"
+                id="choiceAbsentBtn"
+                onclick="setParentStatus('不参加')"
+                class="py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>✖ 不参加</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 4. 備考 -->
+          <div>
+            <label for="playerRemarkInput" class="block text-sm font-bold text-slate-900 mb-1.5">
+              4. 備考（任意）
+            </label>
+            <textarea
+              id="playerRemarkInput"
+              rows="3"
+              placeholder="遅刻・早退、体調、連絡事項などがあればご記入ください"
+              class="w-full rounded-xl border border-slate-300 px-4 py-3 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            ></textarea>
+          </div>
+
+          <button
+            type="submit"
+            id="parentSubmitBtn"
+            class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base py-4 px-6 rounded-xl shadow-sm transition cursor-pointer"
+          >
+            出欠を送信する
+          </button>
+        </form>
+      </div>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- 画面③：確認画面（自分・指導者用）                                     -->
+    <!-- ===================================================================== -->
+    <main id="screen-view" class="hidden flex-1 bg-white text-black">
+      <div class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
+
+        <!-- 大会が見つからない場合 -->
+        <div id="viewNotFoundBox" class="hidden border-2 border-black rounded-2xl p-6 text-center space-y-3 bg-white text-black">
+          <h2 class="text-lg font-bold">この大会データは存在しないか、すでに削除されました</h2>
+          <p class="text-sm">URLをご確認いただくか、フォーム作成画面へお戻りください。</p>
+          <button
+            type="button"
+            onclick="navigateToRoute('', '')"
+            class="border border-black px-4 py-2 rounded-xl text-sm font-bold hover:bg-neutral-100 cursor-pointer"
+          >
+            トップ（フォーム作成画面）へ戻る
+          </button>
+        </div>
+
+        <!-- パスコード認証画面 -->
+        <div id="viewAuthBox" class="hidden max-w-md mx-auto border-2 border-black rounded-2xl p-6 bg-white text-black space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold border border-black px-2.5 py-0.5 rounded-full">指導者・管理者専用</span>
+            <button
+              type="button"
+              onclick="navigateToRoute('', '')"
+              class="text-xs underline text-black cursor-pointer py-1"
+            >
+              作成画面へ
+            </button>
+          </div>
+          <h1 id="viewAuthTitle" class="text-lg sm:text-xl font-bold text-black">
+            出欠確認画面
+          </h1>
+          <p class="text-sm text-black">
+            作成時に設定したパスコードを入力してください。
+          </p>
+          <form id="viewPasscodeForm" class="space-y-3">
+            <div>
+              <label for="viewPasscodeInput" class="block text-xs font-bold text-black mb-1">
+                パスコード
+              </label>
+              <input
+                type="password"
+                id="viewPasscodeInput"
+                required
+                placeholder="パスコードを入力"
+                class="w-full rounded-xl border-2 border-black bg-white text-black px-4 py-3 text-base focus:outline-none"
+              />
+            </div>
+            <p id="viewAuthError" class="hidden text-xs font-bold text-black border border-black bg-neutral-100 px-3 py-2 rounded-lg">
+              パスコードが一致しません。もう一度ご確認ください。
+            </p>
+            <button
+              type="submit"
+              class="w-full bg-black text-white font-bold py-3.5 px-4 rounded-xl hover:bg-neutral-800 transition cursor-pointer"
+            >
+              確認画面を開く
+            </button>
+          </form>
+        </div>
+
+        <!-- 確認画面本体（認証後） -->
+        <div id="viewDashboard" class="hidden coach-sheet space-y-6">
+          <div class="border-b-2 border-black pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <span class="inline-block text-xs font-bold border border-black px-2.5 py-0.5 rounded-full mb-1.5">
+                出欠確認画面（10秒自動更新）
+              </span>
+              <h1 id="viewEventTitle" class="text-2xl sm:text-3xl font-bold text-black tracking-tight">
+                大会タイトル
+              </h1>
+            </div>
+
+            <div class="no-print flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                id="viewCopyFormUrlBtn"
+                class="border border-black bg-white hover:bg-neutral-100 text-black text-xs font-bold px-3 py-2.5 rounded-xl cursor-pointer"
+              >
+                入力URLコピー
+              </button>
+              <button
+                type="button"
+                id="viewSwitchToFormBtn"
+                class="border border-black bg-white hover:bg-neutral-100 text-black text-xs font-bold px-3 py-2.5 rounded-xl cursor-pointer"
+              >
+                入力画面へ
+              </button>
+              <button
+                type="button"
+                onclick="navigateToRoute('', '')"
+                class="border border-black bg-white hover:bg-neutral-100 text-black text-xs font-bold px-3 py-2.5 rounded-xl cursor-pointer"
+              >
+                作成画面へ
+              </button>
+            </div>
+          </div>
+
+          <!-- 全体合計サマリー -->
+          <div class="border-2 border-black rounded-xl p-4 sm:p-5 bg-white text-black">
+            <p id="viewTotalSummary" class="text-base sm:text-lg font-bold leading-relaxed text-black">
+              全体合計：参加0名 ／ 不参加0名
+            </p>
+          </div>
+
+          <!-- 区分・学年ごとの列 × 上段「参加」・下段「不参加」 -->
+          <div class="overflow-x-auto pb-2">
+            <div id="viewGradeTableWrapper" class="min-w-full">
+              <!-- JSで描画 -->
+            </div>
+          </div>
+
+          <!-- 備考一覧 -->
+          <div class="border-2 border-black rounded-xl p-4 sm:p-5 bg-white text-black">
+            <div class="flex items-center justify-between border-b-2 border-black pb-2.5 mb-3">
+              <h2 class="text-lg font-bold text-black">備考一覧</h2>
+              <span id="viewRemarksBadge" class="text-xs font-bold border border-black px-2.5 py-0.5 rounded-full">
+                0件
+              </span>
+            </div>
+            <div id="viewRemarksContainer" class="space-y-2 text-sm sm:text-base text-black">
+              <!-- JSで描画 -->
+            </div>
+          </div>
+
+          <!-- 手動削除エリア -->
+          <div class="no-print border-2 border-black rounded-xl p-4 sm:p-5 bg-white text-black flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold text-black">大会データの手動削除</h3>
+              <p class="text-xs sm:text-sm text-neutral-800 mt-0.5">
+                大会終了後など不要になった場合は、この大会情報と全回答データを削除できます。
+              </p>
+            </div>
+            <button
+              type="button"
+              id="viewDeleteEventBtn"
+              class="shrink-0 border-2 border-black bg-white hover:bg-rose-600 hover:text-white hover:border-rose-600 text-black text-sm font-bold px-4 py-3 rounded-xl transition cursor-pointer"
+            >
+              この大会データを削除する
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </main>
+
+  </div>
+
+  <!-- GAS 連携スクリプト（販売・配布用カスタマイズ対応版） -->
+  <script>
+    const DEFAULT_CATEGORIES = ["小１以下", "小２", "小３", "小４", "小５", "小６", "中１", "中２", "中３"];
+    const FALLBACK_GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbwm0ZgmNx_2Lk8auNkImAOel8D_Ugv4PqqNXH2ATjlv_S_g8FQ2JACJpAsUajWNtTnQ/exec";
+
+    function readConfigFromUrl() {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashStr = window.location.hash || "";
+      const hashQueryIdx = hashStr.indexOf("?");
+      const hashParams = hashQueryIdx >= 0 ? new URLSearchParams(hashStr.slice(hashQueryIdx + 1)) : new URLSearchParams();
+
+      const pick = (key) => (searchParams.get(key) || hashParams.get(key) || "").trim();
+
+      const rawGasUrl = pick("gasUrl");
+      const isValidGasUrl = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(rawGasUrl);
+      const gasUrl = isValidGasUrl ? rawGasUrl : FALLBACK_GAS_WEBAPP_URL;
+
+      const teamName = pick("team");
+      const rawCategories = pick("categories") || pick("grades");
+      const categories = rawCategories
+        ? rawCategories.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 20)
+        : DEFAULT_CATEGORIES.slice();
+
+      const rawMode = pick("nameMode").toLowerCase();
+      const nameMode = rawMode === "free" ? "free" : "hiragana";
+
+      return { gasUrl, teamName, categories, nameMode, hasCustomGasUrl: isValidGasUrl };
+    }
+
+    const APP_CONFIG = readConfigFromUrl();
+    const GAS_WEBAPP_URL = APP_CONFIG.gasUrl;
+
+    // =========================================================================
+    // データアクセス層（GAS Webアプリ通信）
+    // =========================================================================
+    async function gasGet(params) {
+      const url = new URL(GAS_WEBAPP_URL);
+      Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+      const res = await fetch(url.toString(), { method: "GET" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "GAS GET Error");
+      return json.data;
+    }
+
+    async function gasPost(payload) {
+      const res = await fetch(GAS_WEBAPP_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "GAS POST Error");
+      return json;
+    }
+
+    async function createEventRecord(data) {
+      const json = await gasPost({ action: "createEvent", ...data });
+      return json.id;
+    }
+
+    async function fetchEventById(eventId) {
+      return await gasGet({ action: "getEvent", eventId });
+    }
+
+    async function upsertResponseRecord(eventId, grade, playerName, status, remark) {
+      await gasPost({
+        action: "upsertResponse",
+        eventId,
+        grade,
+        playerName,
+        status,
+        remark
+      });
+    }
+
+    async function deleteEventAndResponses(eventId) {
+      await gasPost({ action: "deleteEvent", eventId });
+    }
+
+    async function deleteSingleResponseRecord(responseDocId) {
+      await gasPost({ action: "deleteResponse", responseDocId });
+    }
+
+    function subscribeAllEvents(callback) {
+      let stopped = false;
+      const load = async () => {
+        try {
+          const list = await gasGet({ action: "getEvents" });
+          if (!stopped) callback(list || []);
+        } catch (err) {
+          console.error("大会一覧取得エラー:", err);
+          if (!stopped) window.showToast("大会一覧の取得中にエラーが発生しました。", "error");
+        }
+      };
+      load();
+      const timer = setInterval(load, 15000);
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+      };
+    }
+
+    function subscribeEventResponses(eventId, targetGrades, callback) {
+      let stopped = false;
+      const load = async () => {
+        try {
+          const raw = await gasGet({ action: "getResponses", eventId });
+          const filtered = (raw || []).filter((d) => targetGrades.includes(d.grade));
+          if (!stopped) callback(filtered);
+        } catch (err) {
+          console.error("回答データ取得エラー:", err);
+          if (!stopped) window.showToast("回答データの同期中にエラーが発生しました。", "error");
+        }
+      };
+      load();
+      const timer = setInterval(load, 10000);
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+      };
+    }
+
+    // =========================================================================
+    // 状態管理・画面切り替え
+    // =========================================================================
+    let activeRoute = { mode: "", id: "" };
+    let currentEventData = null;
+    let selectedParentGrade = "";
+    let selectedParentStatus = "";
+    let lastSubmittedEntry = null;
+    let activeUnsubscribe = null;
+    let pendingDeleteResponseId = null;
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function normalizeCategories(categories) {
+      if (!Array.isArray(categories) || categories.length === 0) return APP_CONFIG.categories;
+      const cleaned = categories.map((c) => String(c).trim()).filter(Boolean);
+      const orderedDefaults = DEFAULT_CATEGORIES.filter((d) => cleaned.includes(d));
+      const customOnes = cleaned.filter((c) => !DEFAULT_CATEGORIES.includes(c));
+      return [...orderedDefaults, ...customOnes];
+    }
+
+    function buildQuerySuffix() {
+      const params = new URLSearchParams();
+      if (APP_CONFIG.hasCustomGasUrl) params.set("gasUrl", APP_CONFIG.gasUrl);
+      if (APP_CONFIG.teamName) params.set("team", APP_CONFIG.teamName);
+      if (APP_CONFIG.categories.length > 0 && JSON.stringify(APP_CONFIG.categories) !== JSON.stringify(DEFAULT_CATEGORIES)) {
+        params.set("categories", APP_CONFIG.categories.join(","));
+      }
+      if (APP_CONFIG.nameMode !== "hiragana") params.set("nameMode", APP_CONFIG.nameMode);
+      const qs = params.toString();
+      return qs ? `?${qs}` : "";
+    }
+
+    function buildShareUrl(mode, id) {
+      const base = window.location.href.split("#")[0].split("?")[0];
+      const suffix = buildQuerySuffix();
+      if (!mode || !id) return `${base}${suffix}`;
+      return `${base}${suffix}#/${encodeURIComponent(mode)}/${encodeURIComponent(id)}`;
+    }
+
+    function readInitialRouteFromUrl() {
+      const rawHash = window.location.hash.replace(/^#\/?/, "").split("?")[0];
+      if (rawHash) {
+        const parts = rawHash.split("/");
+        if (parts.length >= 2 && parts[0] && parts[1]) {
+          const mode = decodeURIComponent(parts[0]);
+          const id = decodeURIComponent(parts[1]);
+          if (mode === "form" || mode === "input") return { mode: "form", id };
+          if (mode === "view" || mode === "admin") return { mode: "view", id };
+        }
+      }
+      const params = new URLSearchParams(window.location.search);
+      const qMode = params.get("mode") || "";
+      const qId = params.get("id") || "";
+      if ((qMode === "form" || qMode === "input") && qId) return { mode: "form", id: qId };
+      if ((qMode === "view" || qMode === "admin") && qId) return { mode: "view", id: qId };
+      return { mode: "", id: "" };
+    }
+
+    window.navigateToRoute = async function (mode, id) {
+      activeRoute = (mode && id) ? { mode, id } : { mode: "", id: "" };
+      if (window.location.protocol !== "about:" && !window.location.href.startsWith("about:")) {
+        try {
+          const suffix = buildQuerySuffix();
+          const nextHash = (mode && id) ? `#/${mode}/${id}` : "";
+          window.history.replaceState(null, "", `${window.location.pathname}${suffix}${nextHash}`);
+        } catch (e) {}
+      }
+      await renderActiveRoute();
+    };
+
+    window.showToast = function (msg, type = "info") {
+      const container = document.getElementById("toastContainer");
+      const box = document.getElementById("toastBox");
+      const text = document.getElementById("toastMessage");
+
+      box.className = "rounded-xl px-4 py-3 text-sm font-bold shadow-lg border flex items-center justify-between gap-3 ";
+      if (type === "success") {
+        box.className += "bg-emerald-600 text-white border-emerald-700";
+      } else if (type === "error") {
+        box.className += "bg-rose-600 text-white border-rose-700";
+      } else {
+        box.className += "bg-slate-900 text-white border-slate-800";
+      }
+
+      text.textContent = msg;
+      container.classList.remove("hidden");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        window.hideToast();
+      }, 4500);
+    };
+
+    window.hideToast = function () {
+      document.getElementById("toastContainer").classList.add("hidden");
+    };
+
+    window.copyFromInput = function (inputId, successMsg) {
+      const el = document.getElementById(inputId);
+      if (!el) return;
+      el.select();
+      el.setSelectionRange(0, 99999);
+      try {
+        document.execCommand("copy");
+        window.showToast(successMsg, "success");
+      } catch (e) {
+        window.showToast("コピーに失敗しました。URLを選択してコピーしてください。", "error");
+      }
+    };
+
+    window.copyDirectText = function (textValue, successMsg) {
+      const temp = document.createElement("textarea");
+      temp.value = textValue;
+      temp.style.position = "fixed";
+      temp.style.opacity = "0";
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand("copy");
+        window.showToast(successMsg, "success");
+      } catch (e) {
+        window.showToast("コピーに失敗しました。", "error");
+      } finally {
+        document.body.removeChild(temp);
+      }
+    };
+
+    function getAuthStorageKey(eventId) {
+      return `team_attendance_verified_${eventId}`;
+    }
+
+    function isVerifiedPasscode(eventId, expectedPasscode) {
+      try {
+        return window.sessionStorage.getItem(getAuthStorageKey(eventId)) === String(expectedPasscode);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function saveVerifiedPasscode(eventId, passcode) {
+      try {
+        window.sessionStorage.setItem(getAuthStorageKey(eventId), String(passcode));
+      } catch (e) {}
+    }
+
+    function clearVerifiedPasscode(eventId) {
+      try {
+        window.sessionStorage.removeItem(getAuthStorageKey(eventId));
+      } catch (e) {}
+    }
+
+    function hideAllScreens() {
+      document.getElementById("loadingScreen").classList.add("hidden");
+      document.getElementById("screen-create").classList.add("hidden");
+      document.getElementById("screen-form").classList.add("hidden");
+      document.getElementById("screen-view").classList.add("hidden");
+    }
+
+    async function renderActiveRoute() {
+      if (typeof activeUnsubscribe === "function") {
+        activeUnsubscribe();
+        activeUnsubscribe = null;
+      }
+      hideAllScreens();
+      document.getElementById("loadingScreen").classList.remove("hidden");
+
+      if (activeRoute.mode === "form" && activeRoute.id) {
+        await initFormScreen(activeRoute.id);
+      } else if (activeRoute.mode === "view" && activeRoute.id) {
+        await initViewScreen(activeRoute.id);
+      } else {
+        initCreateScreen();
+      }
+    }
+
+    window.addEventListener("hashchange", () => {
+      activeRoute = readInitialRouteFromUrl();
+      renderActiveRoute();
+    });
+
+    // =========================================================================
+    // 画面①：フォーム作成画面
+    // =========================================================================
+    function renderCreateGradeCheckboxes() {
+      const container = document.getElementById("createGradesContainer");
+      const categories = APP_CONFIG.categories;
+      container.innerHTML = categories.map((grade) => `
+        <label class="create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-semibold cursor-pointer transition select-none">
+          <input type="checkbox" name="createGrade" value="${escapeHtml(grade)}" class="w-4 h-4 accent-emerald-600 rounded" />
+          <span class="text-sm">${escapeHtml(grade)}</span>
+        </label>
+      `).join("");
+
+      container.querySelectorAll('input[name="createGrade"]').forEach((cb) => {
+        cb.addEventListener("change", updateCreateGradeLabelStyles);
+      });
+    }
+
+    function updateCreateGradeLabelStyles() {
+      document.querySelectorAll('input[name="createGrade"]').forEach((cb) => {
+        const label = cb.closest("label");
+        label.className = cb.checked
+          ? "create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50 text-emerald-950 font-bold cursor-pointer transition select-none"
+          : "create-grade-label flex items-center justify-center gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-semibold cursor-pointer transition select-none";
+      });
+    }
+
+    window.toggleAllCreateGrades = function (checked) {
+      document.querySelectorAll('input[name="createGrade"]').forEach((cb) => { cb.checked = checked; });
+      updateCreateGradeLabelStyles();
+    };
+
+    function initCreateScreen() {
+      hideAllScreens();
+      document.getElementById("screen-create").classList.remove("hidden");
+
+      const headerTitle = document.getElementById("createHeaderTitle");
+      headerTitle.textContent = APP_CONFIG.teamName
+        ? `${APP_CONFIG.teamName} 出欠確認フォーム作成`
+        : "チーム出欠確認フォーム作成";
+
+      const badge = document.getElementById("connectionModeBadge");
+      badge.textContent = APP_CONFIG.hasCustomGasUrl ? "チーム専用GAS連携中" : "GASスプレッドシート連携中";
+      badge.className = "text-[11px] font-mono bg-emerald-900/80 text-emerald-200 border border-emerald-700 px-2.5 py-0.5 rounded-full";
+
+      renderCreateGradeCheckboxes();
+      activeUnsubscribe = subscribeAllEvents((events) => {
+        renderCreatedEventsList(events);
+      });
+    }
+
+    function renderCreatedEventsList(events) {
+      const badge = document.getElementById("eventsCountBadge");
+      const container = document.getElementById("eventsListContainer");
+      badge.textContent = `${events.length}件`;
+
+      if (events.length === 0) {
+        container.innerHTML = `<p class="text-xs sm:text-sm text-slate-500 py-1">作成済みの大会はまだありません。</p>`;
+        return;
+      }
+
+      container.innerHTML = events.map((ev) => {
+        const orderedGrades = normalizeCategories(ev.targetGrades);
+        const formUrl = buildShareUrl("form", ev.id);
+        return `
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-slate-900 truncate">${escapeHtml(ev.title || "")}</div>
+              <div class="text-xs text-slate-600 mt-0.5">対象区分：${escapeHtml(orderedGrades.join("・"))}</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button type="button" onclick="copyDirectText('${escapeHtml(formUrl)}', '保護者向け入力用URLをコピーしました')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">入力URLコピー</button>
+              <button type="button" onclick="navigateToRoute('form', '${escapeHtml(ev.id)}')" class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">入力画面を開く</button>
+              <button type="button" onclick="navigateToRoute('view', '${escapeHtml(ev.id)}')" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">確認画面を開く</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    document.getElementById("createEventForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const title = document.getElementById("eventTitleInput").value.trim();
+      const passcode = document.getElementById("eventPasscodeInput").value.trim();
+      const rawChecked = Array.from(document.querySelectorAll('input[name="createGrade"]:checked')).map((el) => el.value);
+      const targetGrades = normalizeCategories(rawChecked);
+
+      if (!title) return window.showToast("大会タイトルを入力してください。", "error");
+      if (targetGrades.length === 0) return window.showToast("対象区分を1つ以上選択してください。", "error");
+      if (!passcode) return window.showToast("確認画面用パスコードを入力してください。", "error");
+
+      const btn = document.getElementById("createSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "作成中...";
+
+      try {
+        const newId = await createEventRecord({ title, targetGrades, passcode });
+        const formUrl = buildShareUrl("form", newId);
+        const viewUrl = buildShareUrl("view", newId);
+
+        document.getElementById("latestEventTitle").textContent = `${title}（対象：${targetGrades.join("・")}）`;
+        document.getElementById("latestFormUrl").value = formUrl;
+        document.getElementById("latestViewUrl").value = viewUrl;
+        document.getElementById("latestOpenFormBtn").onclick = () => window.navigateToRoute("form", newId);
+        document.getElementById("latestOpenViewBtn").onclick = () => window.navigateToRoute("view", newId);
+
+        document.getElementById("latestCreatedCard").classList.remove("hidden");
+        document.getElementById("eventTitleInput").value = "";
+
+        if (activeRoute.mode === "" && typeof activeUnsubscribe === "function") {
+          activeUnsubscribe();
+          activeUnsubscribe = subscribeAllEvents((events) => renderCreatedEventsList(events));
+        }
+
+        window.showToast("フォームを作成しました！URLをコピーして共有してください。", "success");
+      } catch (err) {
+        console.error("フォーム作成エラー:", err);
+        window.showToast("フォームの作成に失敗しました。", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "フォームを作成する";
+      }
+    });
+
+    // =========================================================================
+    // 画面②：保護者向け入力画面
+    // =========================================================================
+    function applyNameModeUi() {
+      const guideEl = document.getElementById("playerNameGuideBox");
+      const inputEl = document.getElementById("playerNameInput");
+      if (APP_CONFIG.nameMode === "free") {
+        guideEl.textContent = "選手名を入力してください（同姓同名・同区分で再送信すると上書きされます）";
+        inputEl.placeholder = "例：山田 太郎";
+      } else {
+        guideEl.textContent = "全角ひらがなのみ・スペースなしで入力してください（例：やまだたろう）";
+        inputEl.placeholder = "例：やまだたろう";
+      }
+    }
+
+    async function initFormScreen(eventId) {
+      try {
+        const eventData = await fetchEventById(eventId);
+        hideAllScreens();
+        document.getElementById("screen-form").classList.remove("hidden");
+
+        if (!eventData) {
+          document.getElementById("formNotFoundBox").classList.remove("hidden");
+          document.getElementById("formMainCard").classList.add("hidden");
+          return;
+        }
+
+        eventData.targetGrades = normalizeCategories(eventData.targetGrades);
+        currentEventData = eventData;
+        lastSubmittedEntry = null;
+
+        document.getElementById("formNotFoundBox").classList.add("hidden");
+        document.getElementById("formMainCard").classList.remove("hidden");
+        document.getElementById("formCompletedView").classList.add("hidden");
+        document.getElementById("parentResponseForm").classList.remove("hidden");
+
+        document.getElementById("formEventTitle").textContent = eventData.title;
+        document.getElementById("formEventGrades").textContent = `対象区分：${eventData.targetGrades.join("・")}`;
+
+        selectedParentGrade = eventData.targetGrades.length === 1 ? eventData.targetGrades[0] : "";
+        selectedParentStatus = "";
+        document.getElementById("playerNameInput").value = "";
+        document.getElementById("playerRemarkInput").value = "";
+        hidePlayerNameError();
+        applyNameModeUi();
+        renderFormGradeOptions();
+        updateParentStatusButtons();
+      } catch (err) {
+        console.error("入力画面読み込みエラー:", err);
+        hideAllScreens();
+        document.getElementById("screen-form").classList.remove("hidden");
+        document.getElementById("formNotFoundBox").classList.remove("hidden");
+      }
+    }
+
+    function renderFormGradeOptions() {
+      const container = document.getElementById("formGradeOptions");
+      const grades = currentEventData?.targetGrades || [];
+      container.innerHTML = grades.map((grade) => {
+        const isSelected = selectedParentGrade === grade;
+        return `
+          <label class="flex items-center justify-center gap-2 py-3.5 px-3 rounded-xl border-2 font-bold text-sm sm:text-base transition cursor-pointer select-none ${
+            isSelected
+              ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+              : "border-slate-200 bg-white hover:bg-slate-50 text-slate-800"
+          }">
+            <input type="radio" name="parentGradeRadio" value="${escapeHtml(grade)}" ${isSelected ? "checked" : ""} onchange="selectParentGrade('${escapeHtml(grade)}')" class="sr-only" />
+            <span>${escapeHtml(grade)}</span>
+          </label>
+        `;
+      }).join("");
+    }
+
+    window.selectParentGrade = function (grade) {
+      selectedParentGrade = grade;
+      renderFormGradeOptions();
+    };
+
+    window.setParentStatus = function (status) {
+      selectedParentStatus = status;
+      updateParentStatusButtons();
+    };
+
+    function updateParentStatusButtons() {
+      const attendBtn = document.getElementById("choiceAttendBtn");
+      const absentBtn = document.getElementById("choiceAbsentBtn");
+
+      if (selectedParentStatus === "参加") {
+        attendBtn.className = "py-4 px-4 rounded-xl border-2 border-emerald-600 bg-emerald-600 text-white font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer";
+        absentBtn.className = "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
+      } else if (selectedParentStatus === "不参加") {
+        absentBtn.className = "py-4 px-4 rounded-xl border-2 border-rose-600 bg-rose-600 text-white font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer";
+        attendBtn.className = "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
+      } else {
+        attendBtn.className = "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
+        absentBtn.className = "py-4 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer";
+      }
+    }
+
+    function showPlayerNameError(msg) {
+      const el = document.getElementById("playerNameError");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+
+    function hidePlayerNameError() {
+      const el = document.getElementById("playerNameError");
+      el.textContent = "";
+      el.classList.add("hidden");
+    }
+
+    function validatePlayerName(name) {
+      const trimmed = String(name || "").trim();
+      if (!trimmed) return "選手名を入力してください。";
+      if (APP_CONFIG.nameMode === "free") return "";
+      if (/[\s\u3000]/.test(name)) return "スペース（半角・全角）は入れずに、つめて入力してください（例：やまだたろう）。";
+      if (!/^[ぁ-んー]+$/.test(name)) return "全角ひらがなのみで入力してください（カタカナ・漢字・英数字・記号は使用できません）。";
+      return "";
+    }
+
+    window.resetFormForNextSibling = function () {
+      document.getElementById("formCompletedView").classList.add("hidden");
+      document.getElementById("parentResponseForm").classList.remove("hidden");
+      document.getElementById("playerNameInput").value = "";
+      document.getElementById("playerRemarkInput").value = "";
+      selectedParentStatus = "";
+      if (currentEventData?.targetGrades?.length !== 1) selectedParentGrade = "";
+      hidePlayerNameError();
+      renderFormGradeOptions();
+      updateParentStatusButtons();
+    };
+
+    window.editLastSubmittedForm = function () {
+      document.getElementById("formCompletedView").classList.add("hidden");
+      document.getElementById("parentResponseForm").classList.remove("hidden");
+      if (lastSubmittedEntry) {
+        selectedParentGrade = lastSubmittedEntry.grade;
+        selectedParentStatus = lastSubmittedEntry.status;
+        document.getElementById("playerNameInput").value = lastSubmittedEntry.playerName;
+        document.getElementById("playerRemarkInput").value = lastSubmittedEntry.remark;
+        renderFormGradeOptions();
+        updateParentStatusButtons();
+      }
+      hidePlayerNameError();
+    };
+
+    document.getElementById("parentResponseForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hidePlayerNameError();
+      if (!currentEventData) return;
+      if (!selectedParentGrade || !currentEventData.targetGrades.includes(selectedParentGrade)) {
+        return window.showToast("区分・学年を選択してください。", "error");
+      }
+
+      const rawName = document.getElementById("playerNameInput").value;
+      const nameError = validatePlayerName(rawName);
+      if (nameError) {
+        showPlayerNameError(nameError);
+        document.getElementById("playerNameInput").focus();
+        return;
+      }
+
+      const playerName = APP_CONFIG.nameMode === "free" ? rawName.trim() : rawName;
+      if (!selectedParentStatus) return window.showToast("「参加」または「不参加」を選択してください。", "error");
+
+      const remark = document.getElementById("playerRemarkInput").value;
+      const btn = document.getElementById("parentSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "送信中...";
+
+      try {
+        await upsertResponseRecord(currentEventData.id, selectedParentGrade, playerName, selectedParentStatus, remark);
+        lastSubmittedEntry = { grade: selectedParentGrade, playerName, status: selectedParentStatus, remark };
+
+        const trimmedRemark = remark.trim();
+        document.getElementById("formCompletedDetails").innerHTML = `
+          <div><span class="text-slate-500 font-semibold">大会名：</span><span class="font-bold">${escapeHtml(currentEventData.title)}</span></div>
+          <div><span class="text-slate-500 font-semibold">区分：</span><span class="font-bold">${escapeHtml(selectedParentGrade)}</span></div>
+          <div><span class="text-slate-500 font-semibold">選手名：</span><span class="font-bold">${escapeHtml(playerName)}</span></div>
+          <div><span class="text-slate-500 font-semibold">出欠：</span><span class="font-bold">${escapeHtml(selectedParentStatus)}</span></div>
+          <div><span class="text-slate-500 font-semibold">備考：</span><span class="font-bold">${trimmedRemark ? escapeHtml(trimmedRemark) : "なし"}</span></div>
+        `;
+        document.getElementById("parentResponseForm").classList.add("hidden");
+        document.getElementById("formCompletedView").classList.remove("hidden");
+      } catch (err) {
+        console.error("回答送信エラー:", err);
+        window.showToast("送信に失敗しました。通信環境をご確認のうえ再度お試しください。", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "出欠を送信する";
+      }
+    });
+
+    // =========================================================================
+    // 画面③：確認画面（自分・指導者用）
+    // =========================================================================
+    async function initViewScreen(eventId) {
+      try {
+        const eventData = await fetchEventById(eventId);
+        hideAllScreens();
+        document.getElementById("screen-view").classList.remove("hidden");
+
+        if (!eventData) {
+          document.getElementById("viewNotFoundBox").classList.remove("hidden");
+          document.getElementById("viewAuthBox").classList.add("hidden");
+          document.getElementById("viewDashboard").classList.add("hidden");
+          return;
+        }
+
+        eventData.targetGrades = normalizeCategories(eventData.targetGrades);
+        currentEventData = eventData;
+        document.getElementById("viewNotFoundBox").classList.add("hidden");
+
+        if (isVerifiedPasscode(eventData.id, eventData.passcode)) {
+          openViewDashboard();
+        } else {
+          document.getElementById("viewAuthBox").classList.remove("hidden");
+          document.getElementById("viewDashboard").classList.add("hidden");
+          document.getElementById("viewAuthTitle").textContent = `${eventData.title}（確認画面）`;
+          document.getElementById("viewPasscodeInput").value = "";
+          document.getElementById("viewAuthError").classList.add("hidden");
+        }
+      } catch (err) {
+        console.error("確認画面初期化エラー:", err);
+        hideAllScreens();
+        document.getElementById("screen-view").classList.remove("hidden");
+        document.getElementById("viewNotFoundBox").classList.remove("hidden");
+      }
+    }
+
+    document.getElementById("viewPasscodeForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!currentEventData) return;
+      const entered = document.getElementById("viewPasscodeInput").value.trim();
+      if (entered === String(currentEventData.passcode)) {
+        saveVerifiedPasscode(currentEventData.id, currentEventData.passcode);
+        document.getElementById("viewAuthError").classList.add("hidden");
+        openViewDashboard();
+      } else {
+        document.getElementById("viewAuthError").classList.remove("hidden");
+      }
+    });
+
+    function openViewDashboard() {
+      if (!currentEventData) return;
+      document.getElementById("viewAuthBox").classList.add("hidden");
+      document.getElementById("viewDashboard").classList.remove("hidden");
+      document.getElementById("viewEventTitle").textContent = currentEventData.title;
+
+      const formUrl = buildShareUrl("form", currentEventData.id);
+      document.getElementById("viewCopyFormUrlBtn").onclick = () => window.copyDirectText(formUrl, "保護者向け入力用URLをコピーしました");
+      document.getElementById("viewSwitchToFormBtn").onclick = () => window.navigateToRoute("form", currentEventData.id);
+      document.getElementById("viewDeleteEventBtn").onclick = () => openDeleteModal();
+
+      activeUnsubscribe = subscribeEventResponses(
+        currentEventData.id,
+        currentEventData.targetGrades,
+        (responses) => renderViewDashboard(responses)
+      );
+    }
+
+    window.openDeleteResponseModal = function (docId, grade, playerName) {
+      pendingDeleteResponseId = docId;
+      document.getElementById("deleteResponseModalText").innerHTML =
+        `「<strong>${escapeHtml(grade)}：${escapeHtml(playerName)}</strong>」の回答データを削除しますか？<br><span class="text-xs text-neutral-700">※誤登録や重複データの整理用です。</span>`;
+      const modal = document.getElementById("deleteResponseModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    };
+
+    window.closeDeleteResponseModal = function () {
+      pendingDeleteResponseId = null;
+      const modal = document.getElementById("deleteResponseModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    };
+
+    document.getElementById("deleteResponseConfirmBtn").addEventListener("click", async () => {
+      if (!pendingDeleteResponseId) return;
+      const targetId = pendingDeleteResponseId;
+      const btn = document.getElementById("deleteResponseConfirmBtn");
+      btn.disabled = true;
+      btn.textContent = "削除中...";
+
+      try {
+        await deleteSingleResponseRecord(targetId);
+        window.closeDeleteResponseModal();
+        window.showToast("該当の回答データを削除しました。", "success");
+        if (currentEventData && typeof activeUnsubscribe === "function") {
+          activeUnsubscribe();
+          activeUnsubscribe = subscribeEventResponses(currentEventData.id, currentEventData.targetGrades, (r) => renderViewDashboard(r));
+        }
+      } catch (err) {
+        console.error("個別削除エラー:", err);
+        window.showToast("削除に失敗しました。", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "削除する";
+      }
+    });
+
+    function renderViewDashboard(responses) {
+      const targetGrades = currentEventData?.targetGrades || [];
+      const totalAttend = responses.filter((r) => r.status === "参加").length;
+      const totalAbsent = responses.filter((r) => r.status === "不参加").length;
+
+      const attendBreakdown = targetGrades.map((g) => `${g}:${responses.filter((r) => r.grade === g && r.status === "参加").length}名`).join("、");
+      const absentBreakdown = targetGrades.map((g) => `${g}:${responses.filter((r) => r.grade === g && r.status === "不参加").length}名`).join("、");
+
+      document.getElementById("viewTotalSummary").textContent =
+        `全体合計：参加${totalAttend}名${attendBreakdown ? `（${attendBreakdown}）` : ""} ／ 不参加${totalAbsent}名${absentBreakdown ? `（${absentBreakdown}）` : ""}`;
+
+      const wrapper = document.getElementById("viewGradeTableWrapper");
+      const colCount = Math.max(targetGrades.length, 1);
+
+      const headerCells = targetGrades.map((g) => `<th class="border-2 border-black bg-white text-black px-3 py-2.5 text-center text-lg font-bold min-w-[180px]">${escapeHtml(g)}</th>`).join("");
+
+      const attendCells = targetGrades.map((g) => {
+        const list = responses.filter((r) => r.grade === g && r.status === "参加");
+        const listHtml = list.length > 0
+          ? `<ol class="space-y-1.5 text-sm sm:text-base font-medium text-black">${list.map((r, idx) => `
+              <li class="border-b border-neutral-300 pb-1 last:border-b-0 flex items-center justify-between gap-2">
+                <span>${idx + 1}. ${escapeHtml(r.playerName)}</span>
+                <button type="button" onclick="openDeleteResponseModal('${escapeHtml(r.id)}', '${escapeHtml(r.grade)}', '${escapeHtml(r.playerName)}')" class="no-print text-[11px] font-bold border border-black px-1.5 py-0.5 rounded bg-white hover:bg-rose-600 hover:text-white hover:border-rose-600 transition shrink-0 cursor-pointer">削除</button>
+              </li>`).join("")}</ol>`
+          : `<p class="text-sm text-neutral-600">なし</p>`;
+        return `<td class="border-2 border-black bg-white text-black p-3.5 align-top min-w-[180px]"><div class="font-bold text-sm sm:text-base text-black border-b border-black pb-1.5 mb-2.5">参加（${list.length}名）</div>${listHtml}</td>`;
+      }).join("");
+
+      const absentCells = targetGrades.map((g) => {
+        const list = responses.filter((r) => r.grade === g && r.status === "不参加");
+        const listHtml = list.length > 0
+          ? `<ol class="space-y-1.5 text-sm sm:text-base font-medium text-black">${list.map((r, idx) => `
+              <li class="border-b border-neutral-300 pb-1 last:border-b-0 flex items-center justify-between gap-2">
+                <span>${idx + 1}. ${escapeHtml(r.playerName)}</span>
+                <button type="button" onclick="openDeleteResponseModal('${escapeHtml(r.id)}', '${escapeHtml(r.grade)}', '${escapeHtml(r.playerName)}')" class="no-print text-[11px] font-bold border border-black px-1.5 py-0.5 rounded bg-white hover:bg-rose-600 hover:text-white hover:border-rose-600 transition shrink-0 cursor-pointer">削除</button>
+              </li>`).join("")}</ol>`
+          : `<p class="text-sm text-neutral-600">なし</p>`;
+        return `<td class="border-2 border-black bg-white text-black p-3.5 align-top min-w-[180px]"><div class="font-bold text-sm sm:text-base text-black border-b border-black pb-1.5 mb-2.5">不参加（${list.length}名）</div>${listHtml}</td>`;
+      }).join("");
+
+      wrapper.innerHTML = `<table class="w-full border-collapse border-2 border-black bg-white text-black" style="table-layout: fixed; min-width: ${colCount * 185}px;"><thead><tr>${headerCells}</tr></thead><tbody><tr>${attendCells}</tr><tr>${absentCells}</tr></tbody></table>`;
+
+      const remarkEntries = responses.filter((r) => typeof r.remark === "string" && r.remark.trim().length > 0);
+      document.getElementById("viewRemarksBadge").textContent = `${remarkEntries.length}件`;
+      document.getElementById("viewRemarksContainer").innerHTML = remarkEntries.length === 0
+        ? `<p class="text-sm text-neutral-600">備考の記載はありません。</p>`
+        : remarkEntries.map((r) => `<div class="border border-black rounded-lg px-3.5 py-2.5 bg-white text-black leading-relaxed"><span class="font-bold">・${escapeHtml(r.playerName)}（${escapeHtml(r.grade)}・${escapeHtml(r.status)}）：</span><span class="break-words">${escapeHtml(r.remark.trim())}</span></div>`).join("");
+    }
+
+    // =========================================================================
+    // 手動削除モーダル制御（大会全体削除）
+    // =========================================================================
+    function openDeleteModal() {
+      if (!currentEventData) return;
+      document.getElementById("deleteModalDescription").innerHTML =
+        `大会「<strong>${escapeHtml(currentEventData.title)}</strong>」の大会情報と登録されているすべての回答データを削除します。<br>削除したデータは元に戻せません。`;
+      document.getElementById("deleteModalPasscodeInput").value = "";
+      document.getElementById("deleteModalError").classList.add("hidden");
+      const modal = document.getElementById("deleteConfirmModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      document.getElementById("deleteModalPasscodeInput").focus();
+    }
+
+    window.closeDeleteModal = function () {
+      const modal = document.getElementById("deleteConfirmModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    };
+
+    document.getElementById("deleteModalConfirmBtn").addEventListener("click", async () => {
+      if (!currentEventData) return;
+      const entered = document.getElementById("deleteModalPasscodeInput").value.trim();
+      const errEl = document.getElementById("deleteModalError");
+
+      if (entered !== String(currentEventData.passcode)) {
+        errEl.textContent = "パスコードが一致しません。正しいパスコードを入力してください。";
+        errEl.classList.remove("hidden");
+        return;
+      }
+
+      const btn = document.getElementById("deleteModalConfirmBtn");
+      btn.disabled = true;
+      btn.textContent = "削除中...";
+
+      try {
+        const deletedTitle = currentEventData.title;
+        const deletedId = currentEventData.id;
+        await deleteEventAndResponses(deletedId);
+        clearVerifiedPasscode(deletedId);
+        window.closeDeleteModal();
+        window.showToast(`「${deletedTitle}」のデータをすべて削除しました。`, "success");
+        window.navigateToRoute("", "");
+      } catch (err) {
+        console.error("手動削除エラー:", err);
+        errEl.textContent = "削除処理に失敗しました。もう一度お試しください。";
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "完全に削除する";
+      }
+    });
+
+    // アプリ起動
+    activeRoute = readInitialRouteFromUrl();
+    renderActiveRoute();
+  </script>
+</body>
+</html>
